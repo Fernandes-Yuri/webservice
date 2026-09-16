@@ -1,0 +1,20 @@
+# Configuração do Firebase App Hosting para BragaSaúde Webservice (Next.js 16)
+kind: "AppHostingYaml"
+schemaVersion: "v1"
+
+# Configurações de Dimensionamento do Cloud Run (Serverless)
+runConfig:
+  minInstances: 0        # Escala a 0 para custo zero quando inativo
+  maxInstances: 5        # Limite máximo de instâncias simultâneas
+  concurrency: 80        # Até 80 requisições simultâneas por instância
+  cpu: 1                 # 1 vCPU
+  memoryMiB: 512         # 512 MB RAM (suficiente para Next.js App Router)
+
+# Variáveis de Ambiente Seguras no Servidor
+env:
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    secret: NEXT_PUBLIC_FIREBASE_API_KEY
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: "1:626274351085:web:7f43fb701afdb7ab04d9e4"
+  - variable: ADMIN_TOTP_SECRET
+    secret: ADMIN_TOTP_SECRET

@@ -1,0 +1,376 @@
+'use client'
+
+import { useState, Suspense } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { LogIn, UserPlus, ShieldCheck, KeyRound, Clock, Activity, Lock, Mail, User } from 'lucide-react'
+import TurnstileWidget from '@/components/TurnstileWidget'
+
+function InactivityBanner() {
+  const searchParams = useSearchParams()
+  const reason = searchParams.get('reason')
+  if (reason !== 'inactivity') return null
+  return (
+    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-center gap-2.5">
+      <Clock className="text-amber-600 shrink-0" size={18} />
+      <span>
+        <strong>Sessão encerrada:</strong> Desconexão automática após 30 minutos de inatividade. Por favor, entre novamente.
+      </span>
+    </div>
+  )
+}
+
+export default function SignInPage() {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [totpCode, setTotpCode] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+  const router = useRouter()
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    setSuccessMsg(null)
+    setLoading(true)
+    try {
+      const res = await fetch('/api/auth/login-step1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, turnstileToken })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Credenciais inválidas.')
+      }
+
+      if (data.token && typeof window !== 'undefined') {
+        sessionStorage.setItem('braga_admin_token', data.token)
+        sessionStorage.setItem('braga_admin_auth', JSON.stringify({ email, role: data.user?.role, ts: Date.now() }))
+      }
+      router.push('/dashboard')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro ao realizar login.')
+      setLoading(false)
+    }
+  }
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    setSuccessMsg(null)
+
+    if (password !== confirmPassword) {
+      setError('A confirmação de senha não confere.')
+      return
+    }
+
+    if (password.length < 8) {
+      setError('A senha deve conter no mínimo 8 caracteres.')
+      return
+    }
+
+    if (totpCode.trim().length !== 6) {
+      setError('Digite o código de 6 dígitos do Google Authenticator.')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          masterTotpCode: totpCode,
+          turnstileToken
+        })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Falha ao criar conta.')
+      }
+
+      setSuccessMsg('Conta criada com sucesso! Redirecionando para o painel...')
+      if (data.token && typeof window !== 'undefined') {
+        sessionStorage.setItem('braga_admin_token', data.token)
+        sessionStorage.setItem('braga_admin_auth', JSON.stringify({ email, role: 'admin', ts: Date.now() }))
+      }
+      setTimeout(() => {
+        router.push('/dashboard')
+      }, 1000)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro ao registrar conta.')
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex">
+      {/* Painel esquerdo — identidade esmeralda */}
+      <div className="hidden lg:flex lg:w-1/2 flex-col items-center justify-center p-12"
+        style={{ background: 'linear-gradient(145deg, #00A884 0%, #007a60 100%)' }}>
+        {/* Logo ECG */}
+        <div className="bg-white/15 p-5 rounded-3xl mb-6 shadow-inner">
+          <Activity size={52} className="text-white" />
+        </div>
+        <h1 className="text-4xl font-bold text-white tracking-tight">BragaSaúde</h1>
+        <p className="text-white/90 text-lg mt-2 font-medium">Painel Administrativo</p>
+        <p className="text-white/70 text-sm mt-4 max-w-xs text-center leading-relaxed">
+          Painel de gestão, monitoramento e métricas da plataforma.
+        </p>
+        {/* Dots decorativos */}
+        <div className="flex gap-2 mt-10">
+          {[0, 1, 2].map(i => (
+            <div key={i} className="w-2 h-2 rounded-full bg-white/20" />
+          ))}
+        </div>
+      </div>
+
+      {/* Painel direito — formulários com abas */}
+      <div className="flex-1 flex items-center justify-center p-6 bg-gray-50/50">
+        <div className="w-full max-w-md bg-white p-8 rounded-2xl border border-gray-200/80 shadow-sm space-y-6">
+          <div className="text-center">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl mb-3"
+              style={{ background: '#E6FAF5' }}>
+              {mode === 'login'
+                ? <LogIn size={24} style={{ color: '#00A884' }} />
+                : <UserPlus size={24} style={{ color: '#00A884' }} />}
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900">
+              {mode === 'login' ? 'Entrar no Painel' : 'Criar Nova Conta'}
+            </h1>
+            <p className="text-gray-500 text-sm mt-1">
+              {mode === 'login'
+                ? 'Informe suas credenciais de acesso'
+                : 'Acesso autorizado pelo Google Authenticator'}
+            </p>
+          </div>
+
+          {/* Abas Alternadoras */}
+          <div className="flex p-1 bg-gray-100 rounded-xl border border-gray-200 text-sm font-medium">
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setError(null); setSuccessMsg(null) }}
+              className={`flex-1 py-2 text-center rounded-lg transition ${
+                mode === 'login'
+                  ? 'bg-white text-gray-900 shadow-sm font-semibold'
+                  : 'text-gray-500 hover:text-gray-900'
+              }`}
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('register'); setError(null); setSuccessMsg(null) }}
+              className={`flex-1 py-2 text-center rounded-lg transition ${
+                mode === 'register'
+                  ? 'bg-white text-gray-900 shadow-sm font-semibold'
+                  : 'text-gray-500 hover:text-gray-900'
+              }`}
+            >
+              Criar Conta
+            </button>
+          </div>
+
+          <Suspense fallback={null}>
+            <InactivityBanner />
+          </Suspense>
+
+          {error && (
+            <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-start gap-2">
+              <span className="font-bold shrink-0">Erro:</span>
+              <span>{error}</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-start gap-2">
+              <ShieldCheck size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          {mode === 'login' ? (
+            /* FORMULÁRIO DE LOGIN */
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="login-email" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
+                  E-mail
+                </label>
+                <div className="relative">
+                  <input
+                    type="email"
+                    id="login-email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="email"
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm transition"
+                    style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                    placeholder="seu.email@exemplo.com"
+                  />
+                  <Mail className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="login-password" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
+                  Senha
+                </label>
+                <div className="relative">
+                  <input
+                    type="password"
+                    id="login-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoComplete="current-password"
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm transition"
+                    style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                    placeholder="••••••••"
+                  />
+                  <Lock className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                </div>
+              </div>
+
+              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
+                style={{ background: loading ? '#007a60' : '#00A884' }}
+              >
+                <LogIn size={17} />
+                {loading ? 'Autenticando...' : 'Entrar no Sistema'}
+              </button>
+            </form>
+          ) : (
+            /* FORMULÁRIO DE CADASTRO COM TOTP MASTER */
+            <form onSubmit={handleRegisterSubmit} className="space-y-4">
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2.5 leading-relaxed">
+                <ShieldCheck className="text-emerald-700 shrink-0 mt-0.5" size={18} />
+                <span>
+                  Para criar um novo acesso, é necessário autorizar com o <strong>código de 6 dígitos gerado no Google Authenticator</strong> do administrador master.
+                </span>
+              </div>
+
+              <div>
+                <label htmlFor="reg-name" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
+                  Nome Completo
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    id="reg-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    autoComplete="name"
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm"
+                    style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                    placeholder="Administrador"
+                  />
+                  <User className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="reg-email" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
+                  E-mail
+                </label>
+                <div className="relative">
+                  <input
+                    type="email"
+                    id="reg-email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="email"
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm"
+                    style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                    placeholder="admin@bragasaude.online"
+                  />
+                  <Mail className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="reg-password" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
+                    Senha (mín. 8)
+                  </label>
+                  <input
+                    type="password"
+                    id="reg-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm"
+                    placeholder="••••••••"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="reg-confirm" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
+                    Confirmar Senha
+                  </label>
+                  <input
+                    type="password"
+                    id="reg-confirm"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm"
+                    placeholder="••••••••"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="reg-totp" className="block text-xs font-semibold uppercase text-emerald-800 mb-1.5 flex items-center justify-between">
+                  <span>Código Google Authenticator (6 dígitos)</span>
+                  <KeyRound size={14} className="text-emerald-700" />
+                </label>
+                <input
+                  type="text"
+                  id="reg-totp"
+                  maxLength={6}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                  required
+                  className="w-full tracking-widest text-center text-xl font-mono px-3.5 py-2.5 border-2 border-emerald-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 bg-emerald-50/30"
+                  style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                  placeholder="000000"
+                />
+              </div>
+
+              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+
+              <button
+                type="submit"
+                disabled={loading || totpCode.length !== 6}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
+                style={{ background: loading ? '#007a60' : '#00A884' }}
+              >
+                <UserPlus size={17} />
+                {loading ? 'Validando e Criando...' : 'Autorizar e Criar Conta'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

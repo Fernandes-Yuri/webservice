@@ -1,0 +1,57 @@
+import { Pool } from 'pg'
+
+/**
+ * Pool de conexão PostgreSQL — banco próprio Braga Saúde.
+ * A variável DATABASE_URL deve ser configurada no .env ou docker-compose.
+ * Formato: postgresql://bragasaude_user:senha@host:5432/bragasaude
+ */
+export const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 10,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 5000,
+})
+
+/**
+ * Inicializa as tabelas necessárias se ainda não existirem.
+ * Executado uma vez ao iniciar o servidor.
+ */
+export async function initDatabase() {
+  const client = await pool.connect()
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS feedback (
+        id               VARCHAR(64)   PRIMARY KEY,
+        user_id          VARCHAR(128),
+        user_email       VARCHAR(255),
+        user_name        VARCHAR(255),
+        category         VARCHAR(50)   NOT NULL,
+        title            VARCHAR(500),
+        message          TEXT          NOT NULL,
+        input_method     VARCHAR(30),
+        app_version      VARCHAR(20),
+        device_info      TEXT,
+        screenshot_base64 TEXT,
+        screenshot_url   TEXT,
+        status           VARCHAR(50)   NOT NULL DEFAULT 'novo',
+        is_high_priority BOOLEAN       DEFAULT FALSE,
+        risk_reason      VARCHAR(500),
+        created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+        updated_at       TIMESTAMPTZ
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_users (
+        id               VARCHAR(64)   PRIMARY KEY,
+        email            VARCHAR(255)  UNIQUE NOT NULL,
+        password_hash    VARCHAR(255)  NOT NULL,
+        name             VARCHAR(255),
+        role             VARCHAR(50)   NOT NULL DEFAULT 'admin',
+        created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+        last_login_at    TIMESTAMPTZ
+      );
+    `)
+    console.log('[DB] Tabelas "feedback" e "admin_users" verificadas/criadas com sucesso.')
+  } finally {
+    client.release()
+  }
+}
