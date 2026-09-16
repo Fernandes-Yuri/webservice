@@ -43,7 +43,3 @@ webservice/
 - **Dashboard admin** (métricas, usuários)
 - **Gerenciamento de conteúdo** (catálogo de alimentos, referências clínicas)
 - **API auxiliares** (proxies, webhooks)
-
-## 📚 Documentação Relacionada
-
-- `41_GUIA_MIGRACAO_AWS_CONCLUIDA.md` — Infraestrutura AWS
