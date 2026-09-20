@@ -66,7 +66,12 @@ function rowToRecord(row: Record<string, unknown>): FeedbackRecord {
     inputMethod: row.input_method as string | null,
     appVersion: row.app_version as string | null,
     deviceInfo: row.device_info as string | null,
-    screenshotBase64: row.screenshot_base64 as string | null,
+    // AUD-WS09: o export nunca carrega o binário do print; quando a coluna
+    // vem como flag (has_screenshot_base64), transformamos em marcador.
+    screenshotBase64:
+      (row.has_screenshot_base64 as boolean)
+        ? '[print omitido no export]'
+        : (row.screenshot_base64 as string | null),
     screenshotUrl: row.screenshot_url as string | null,
     status: row.status as string,
     isHighPriority: row.is_high_priority as boolean,
@@ -78,11 +83,21 @@ function rowToRecord(row: Record<string, unknown>): FeedbackRecord {
 
 /**
  * Lê feedbacks do PostgreSQL — mantido para compatibilidade com /api/feedback/export
+ *
+ * AUD-WS09: antes era SELECT * — puxava screenshot_base64 (PNG/JPEG inteiros,
+ * potencialmente MB por linha) de TODOS os feedbacks de uma vez. Na instância
+ * de 512 MiB do App Hosting isso causava OOM em qualquer export com prints.
+ * O export só precisa saber SE existe print, não o conteúdo dele.
  */
 export async function readFeedbacks(): Promise<FeedbackRecord[]> {
   await ensureDb()
   const res = await pool.query(
-    'SELECT * FROM feedback ORDER BY created_at DESC'
+    `SELECT id, user_id, user_email, user_name, category, title, message,
+            input_method, app_version, device_info, status,
+            is_high_priority, risk_reason, created_at,
+            (screenshot_base64 IS NOT NULL) AS has_screenshot_base64,
+            screenshot_url
+     FROM feedback ORDER BY created_at DESC`
   )
   return res.rows.map(rowToRecord)
 }

@@ -1,0 +1,33 @@
+# Dependências do Node — nunca na imagem (audit-WS10)
+node_modules
+npm-debug.log
+yarn-error.log
+
+# Build output
+.next
+out
+dist
+
+# Variáveis de ambiente e secrets — JAMAIS na imagem (audit-WS10)
+.env
+.env.*
+!.env.example
+
+# Arquivos locais de dev e editor
+.idea
+.vscode
+*.swp
+.DS_Store
+
+# Git
+.git
+.gitignore
+
+# Testes e cobertura
+coverage
+*.test.ts
+*.spec.ts
+
+# Documentação não precisa na imagem
+README.md
+*.md
