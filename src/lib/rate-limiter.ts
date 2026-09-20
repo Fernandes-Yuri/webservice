@@ -20,6 +20,8 @@ if (typeof setInterval !== 'undefined') {
 // Blocklist manual —IPs com ban permanente.
 // ATENÇÃO: 177.104.200.128 é o IP residencial do próprio operador (Graja Fibra).
 // NÃO banir: o flood de 13/09/2026 partiu da rede local (aba em loop). Banir = self-lockout.
+// AUD-WS(M): antes existia uma SEGUNDA blocklist idêntica no middleware.ts,
+// sem sincronização — podiam (e iam) divergir. Agora só existe esta.
 const BLOCKED_IPS = new Set<string>([
 ])
 
@@ -28,11 +30,23 @@ export function isBlocked(ip: string): boolean {
 }
 
 export function getClientIp(request: Request): string {
-  // Quando atrás da Cloudflare, o IP real vem nestes headers
+  // AUD-WS(M)/AUD-WS05: antes esta cópia aceitava x-forwarded-for SEM alertar
+  // que ele é spoofável — divergia da versão (melhor) do middleware. Unificada:
+  // cf-connecting-ip é definido PELA Cloudflare no edge, não pode ser forjado
+  // pelo cliente e é a fonte correta do IP real. x-forwarded-for só é
+  // confiável atrás de um proxy que a gente controle; no tráfego direto é um
+  // header qualquer — usamos mesmo assim (é tudo que temos) mas logamos.
   const cfIp = request.headers.get('cf-connecting-ip')?.trim()
   if (cfIp) return cfIp
+
   const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  if (forwarded) return forwarded
+  if (forwarded) {
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('[rate-limiter] Requisição sem cf-connecting-ip — rate limit por IP pode ser contornado (x-forwarded-for não confiável).')
+    }
+    return forwarded
+  }
+
   const realIp = request.headers.get('x-real-ip')?.trim()
   if (realIp) return realIp
   return '127.0.0.1'
