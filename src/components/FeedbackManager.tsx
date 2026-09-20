@@ -401,7 +401,7 @@ export default function FeedbackManager() {
         <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-gray-500">Total</span>
-            <MessageSquare className="h-4 w-4 text-gray-400" />
+            <MessageSquare className="h-4 w-4 text-gray-500" />
           </div>
           <p className="text-xl font-bold text-gray-900 mt-1">{stats.total}</p>
         </div>
@@ -452,7 +452,7 @@ export default function FeedbackManager() {
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           {/* Campo de Busca */}
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-500" />
             <input
               type="text"
               placeholder="Buscar por mensagem, usuário, e-mail, aparelho ou termo de risco..."
@@ -564,9 +564,9 @@ export default function FeedbackManager() {
           </div>
         ) : feedbacks.length === 0 ? (
           <div className="p-12 text-center text-gray-500">
-            <MessageSquare className="h-10 w-10 mx-auto text-gray-300 mb-3" />
+            <MessageSquare className="h-10 w-10 mx-auto text-gray-400 mb-3" />
             <p className="font-medium text-gray-700">Nenhum feedback encontrado.</p>
-            <p className="text-xs text-gray-400 mt-1">Tente ajustar os filtros ou aguarde novos relatos dos pacientes.</p>
+            <p className="text-xs text-gray-500 mt-1">Tente ajustar os filtros ou aguarde novos relatos dos pacientes.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -606,12 +606,12 @@ export default function FeedbackManager() {
                           ALTA PRIORIDADE
                         </span>
                       ) : (
-                        <span className="text-xs text-gray-400 font-medium">Normal</span>
+                        <span className="text-xs text-gray-500 font-medium">Normal</span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <div className="font-medium text-gray-900">{fb.userName || 'Usuário'}</div>
-                      {fb.userEmail && <div className="text-xs text-gray-400">{fb.userEmail}</div>}
+                      {fb.userEmail && <div className="text-xs text-gray-500">{fb.userEmail}</div>}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       {getInputMethodBadge(fb.inputMethod || '')}
@@ -627,7 +627,7 @@ export default function FeedbackManager() {
                           Print Anexado
                         </span>
                       ) : (
-                        <span className="text-xs text-gray-300">—</span>
+                        <span className="text-xs text-gray-500">—</span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
@@ -656,19 +656,23 @@ export default function FeedbackManager() {
               Página <b>{page}</b> de <b>{totalPages}</b>
             </div>
             <div className="flex items-center gap-2">
+              {/* AUD-WS(M): alvo de toque era ~28px (p-1.5 + ícone 16). Bump
+                para 44px — alvo confortável e alinhado ao WCAG 2.5.8. */}
               <button
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page <= 1}
-                className="p-1.5 rounded border border-gray-300 bg-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100"
+                aria-label="Página anterior"
+                className="p-3 rounded border border-gray-300 bg-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100"
               >
-                <ChevronLeft size={16} />
+                <ChevronLeft size={20} />
               </button>
               <button
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 disabled={page >= totalPages}
-                className="p-1.5 rounded border border-gray-300 bg-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100"
+                aria-label="Próxima página"
+                className="p-3 rounded border border-gray-300 bg-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100"
               >
-                <ChevronRight size={16} />
+                <ChevronRight size={20} />
               </button>
             </div>
           </div>
@@ -704,13 +708,13 @@ export default function FeedbackManager() {
                 <h3 className="text-lg font-bold text-gray-900 mt-2">
                   {selectedItem.title || 'Detalhes do Relato'}
                 </h3>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-gray-500">
                   ID: {selectedItem.id} • Enviado em {new Date(selectedItem.createdAt).toLocaleString('pt-BR')}
                 </p>
               </div>
               <button
                 onClick={() => setSelectedItem(null)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+                className="p-1.5 rounded-lg text-gray-500 hover:text-gray-600 hover:bg-gray-100"
               >
                 <X size={20} />
               </button>

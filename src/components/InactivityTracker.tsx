@@ -111,7 +111,7 @@ export default function InactivityTracker() {
           </span>
         </div>
 
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-gray-500">
           Mova o mouse ou clique em "Continuar Conectado" para manter a sessão.
         </p>
 

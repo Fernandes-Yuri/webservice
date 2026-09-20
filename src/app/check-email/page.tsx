@@ -31,7 +31,7 @@ export default function CheckEmailPage() {
           </Link>
         </div>
         
-        <p className="text-sm text-gray-400 mt-6 leading-relaxed">
+        <p className="text-sm text-gray-500 mt-6 leading-relaxed">
           Se você acredita que recebeu esta mensagem por engano, por favor ignore. Este serviço é exclusivo para profissionais de saúde autorizados.
         </p>
       </div>

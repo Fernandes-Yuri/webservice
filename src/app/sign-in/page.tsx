@@ -217,7 +217,7 @@ export default function SignInPage() {
                     style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
                     placeholder="seu.email@exemplo.com"
                   />
-                  <Mail className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                  <Mail className="absolute left-3.5 top-3 text-gray-500" size={18} />
                 </div>
               </div>
 
@@ -237,7 +237,7 @@ export default function SignInPage() {
                     style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
                     placeholder="••••••••"
                   />
-                  <Lock className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                  <Lock className="absolute left-3.5 top-3 text-gray-500" size={18} />
                 </div>
               </div>
 
@@ -279,7 +279,7 @@ export default function SignInPage() {
                     style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
                     placeholder="Administrador"
                   />
-                  <User className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                  <User className="absolute left-3.5 top-3 text-gray-500" size={18} />
                 </div>
               </div>
 
@@ -299,7 +299,7 @@ export default function SignInPage() {
                     style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
                     placeholder="admin@bragasaude.online"
                   />
-                  <Mail className="absolute left-3.5 top-3 text-gray-400" size={18} />
+                  <Mail className="absolute left-3.5 top-3 text-gray-500" size={18} />
                 </div>
               </div>
 
