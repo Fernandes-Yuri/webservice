@@ -169,9 +169,14 @@ export default function FeedbackManager() {
           setSelectedItem({ ...selectedItem, status: newStatus })
         }
         fetchFeedbacks()
+      } else {
+        // AUD-WS(M): antes só console.error — o select do modal voltava ao valor
+        // antigo sem nenhuma explicação para o operador.
+        setError(data.message || 'Não foi possível atualizar o status.')
       }
     } catch (err) {
       console.error('Falha ao atualizar status:', err)
+      setError('Falha de rede ao atualizar o status. Tente novamente.')
     } finally {
       setUpdatingStatus(false)
     }
@@ -230,8 +235,18 @@ export default function FeedbackManager() {
       const res = await fetch(`/api/feedback/export?${params.toString()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       })
-      if (!res.ok) throw new Error('Falha ao exportar dados.')
+      if (!res.ok) {
+        // AUD-WS(M): antes o erro era engolido — só console.error, nenhum
+        // feedback na tela. O operador clicava em exportar e "nada acontecia".
+        const body = await res.json().catch(() => null)
+        throw new Error(body?.message || `Falha ao exportar (HTTP ${res.status}).`)
+      }
       const blob = await res.blob()
+      // O export pode voltar vazio (sem dados no filtro selecionado).
+      if (blob.size === 0) {
+        setError('Nenhum feedback encontrado para os filtros selecionados.')
+        return
+      }
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -243,6 +258,8 @@ export default function FeedbackManager() {
       window.URL.revokeObjectURL(url)
     } catch (err) {
       console.error('Falha ao exportar feedbacks:', err)
+      // AUD-WS(M): falha silenciosa — agora o operador vê o motivo.
+      setError(err instanceof Error ? err.message : 'Falha ao exportar feedbacks.')
     } finally {
       setExportLoading(null)
     }
@@ -659,9 +676,18 @@ export default function FeedbackManager() {
       </div>
 
       {/* 4. Modal de Visualização Completa e Alteração de Status */}
+      {/* AUD-WS(M): modais eram <div> puro — sem role/aria-modal/Esc/focus-trap. */}
       {selectedItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-gray-200 p-6 space-y-5">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="presentation"
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-gray-200 p-6 space-y-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Detalhes do feedback ${selectedItem.id}`}
+          >
             <div className="flex items-start justify-between border-b border-gray-100 pb-3">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -798,8 +824,18 @@ export default function FeedbackManager() {
 
       {/* 5. Modal de Zoom da Imagem Anexada */}
       {previewImage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onClick={() => setPreviewImage(null)}>
-          <div className="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setPreviewImage(null)}
+          role="presentation"
+        >
+          <div
+            className="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pré-visualização do print anexado"
+          >
             <button
               onClick={() => setPreviewImage(null)}
               className="absolute -top-10 right-0 text-white hover:text-gray-300 p-1"
