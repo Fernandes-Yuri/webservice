@@ -24,7 +24,8 @@ import {
   Activity,
   ShieldAlert,
   Image as ImageIcon,
-  Flame
+  Flame,
+  Trash2
 } from 'lucide-react'
 
 interface Feedback {
@@ -33,6 +34,7 @@ interface Feedback {
   category: string
   status: string
   inputMethod?: string
+  userId?: string | null
   userName?: string
   userEmail?: string
   title?: string
@@ -92,9 +94,10 @@ export default function FeedbackManager() {
   const [selectedItem, setSelectedItem] = useState<Feedback | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
   const [updatingStatus, setUpdatingStatus] = useState(false)
+  const [deletingUser, setDeletingUser] = useState(false)
   const [exportLoading, setExportLoading] = useState<string | null>(null)
 
-  const fetchFeedbacks = useCallback(async () => {
+  const fetchFeedbacks = useCallback(async (signal?: AbortSignal) => {
     try {
       setLoading(true)
       const params = new URLSearchParams({
@@ -108,7 +111,8 @@ export default function FeedbackManager() {
 
       const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
       const res = await fetch(`/api/feedback?${params.toString()}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal
       })
       const data = await res.json()
 
@@ -131,9 +135,21 @@ export default function FeedbackManager() {
   }, [page, limit, categoryFilter, statusFilter, priorityFilter, search])
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchFeedbacks()
-  }, [fetchFeedbacks])
+    // AUD-WS04: antes este efeito disparava fetchFeedbacks() a CADA TECLA da
+    // busca (search muda a cada caractere) — sem debounce e sem AbortController,
+    // respostas de requests antigos chegavam fora de ordem e sobrescreviam a
+    // lista correta (resultados stale na tela). Agora: debounce de 300ms e
+    // cancelamento do request anterior.
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      fetchFeedbacks(controller.signal)
+    }, 300)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, limit, categoryFilter, statusFilter, priorityFilter, search])
 
   const handleStatusChange = async (id: string, newStatus: string) => {
     try {
@@ -158,6 +174,46 @@ export default function FeedbackManager() {
       console.error('Falha ao atualizar status:', err)
     } finally {
       setUpdatingStatus(false)
+    }
+  }
+
+  /**
+   * AUD-WS08: Direito ao Esquecimento (LGPD Art. 16). O endpoint de exclusão em
+   * cascata existia mas era INALCANÇÁVEL — nenhuma UI sabia emitir o token HMAC
+   * que ele exige. Agora pedimos o token (validade 10 min) e confirmamos com o
+   * operador antes de apagar TODOS os dados de saúde do usuário.
+   */
+  const handleDeleteUserData = async (userId: string) => {
+    const confirmar = window.confirm(
+      'Excluir TODOS os dados de saúde deste usuário (sinais vitais, medicações, exames, métricas, vínculos familiares)?\n\n' +
+      'Esta ação é IRREVERSÍVEL e atende ao Direito ao Esquecimento (LGPD Art. 16).'
+    )
+    if (!confirmar) return
+
+    try {
+      setDeletingUser(true)
+      const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
+      const res = await fetch('/api/admin/delete-user-data', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ userId })
+      })
+      const data = await res.json()
+      if (data.success) {
+        window.alert(`Exclusão concluída: ${data.deletedTables?.length ?? 0} tabelas limpas.`)
+        setSelectedItem(null)
+        fetchFeedbacks()
+      } else {
+        window.alert(`Falha na exclusão: ${data.error ?? 'erro desconhecido'}`)
+      }
+    } catch (err) {
+      console.error('Falha ao excluir dados do usuário:', err)
+      window.alert('Falha de rede ao excluir dados.')
+    } finally {
+      setDeletingUser(false)
     }
   }
 
@@ -712,12 +768,29 @@ export default function FeedbackManager() {
                 </select>
               </div>
 
-              <button
-                onClick={() => setSelectedItem(null)}
-                className="w-full sm:w-auto px-4 py-2 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg transition"
-              >
-                Fechar
-              </button>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                {/* AUD-WS08: Direito ao Esquecimento. O endpoint existia mas NENHUMA
+                    UI sabia chamá-lo — agora o operador pede o token HMAC (10 min de
+                    validade) e confirma antes da exclusão em cascata. */}
+                {selectedItem.userId && (
+                  <button
+                    onClick={() => handleDeleteUserData(selectedItem.userId!)}
+                    disabled={deletingUser}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition"
+                    title="Exclui TODOS os dados de saúde deste usuário (LGPD Art. 16)"
+                  >
+                    <Trash2 size={14} />
+                    {deletingUser ? 'Excluindo…' : 'Excluir dados do usuário'}
+                  </button>
+                )}
+
+                <button
+                  onClick={() => setSelectedItem(null)}
+                  className="w-full sm:w-auto px-4 py-2 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg transition"
+                >
+                  Fechar
+                </button>
+              </div>
             </div>
           </div>
         </div>

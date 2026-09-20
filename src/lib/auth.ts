@@ -51,6 +51,40 @@ export function useAuth() {
     checkSession()
   }, [checkSession])
 
+  // AUD-WS07: reage ao logout disparado em OUTRA aba. O sessionStorage é por
+  // aba, então sem isto uma aba inativa manteria a sessão órfã por até 24h.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+
+    const onSignoutMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'signout') {
+        setUser(null)
+        router.push('/sign-in')
+      }
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'braga_admin_signout') {
+        setUser(null)
+        router.push('/sign-in')
+      }
+    }
+
+    let bc: BroadcastChannel | null = null
+    try {
+      bc = new BroadcastChannel('braga_admin_session')
+      bc.addEventListener('message', onSignoutMessage)
+    } catch {
+      // sem BroadcastChannel: storage event basta
+    }
+    window.addEventListener('storage', onStorage)
+
+    return () => {
+      bc?.removeEventListener('message', onSignoutMessage)
+      bc?.close()
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [router])
+
   // Redireciona para sign-in se não autenticado (após loading)
   useEffect(() => {
     if (!loading && !user) {

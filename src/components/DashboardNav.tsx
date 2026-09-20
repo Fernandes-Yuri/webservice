@@ -11,7 +11,25 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
   const { user } = useAuth()
 
   const handleSignOut = async () => {
-    if (typeof window !== 'undefined') sessionStorage.clear()
+    if (typeof window !== 'undefined') {
+      sessionStorage.clear()
+      // AUD-WS07: sessionStorage é POR ABA — o logout só invalidava a aba atual.
+      // As demais mantinham a sessão órfã (válida por 24h no servidor). Agora
+      // avisamos todas as abas via BroadcastChannel (fallback: storage event).
+      try {
+        const bc = new BroadcastChannel('braga_admin_session')
+        bc.postMessage({ type: 'signout' })
+        bc.close()
+      } catch {
+        // Sem suporte a BroadcastChannel: o storage event abaixo cobre.
+      }
+      // localStorage dispara 'storage' nas OUTRAS abas.
+      try {
+        localStorage.setItem('braga_admin_signout', String(Date.now()))
+      } catch {
+        // sem localStorage disponível
+      }
+    }
     router.push('/sign-in')
   }
 

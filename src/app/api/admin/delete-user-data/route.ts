@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { pool, initDatabase } from '@/lib/db'
+import { verifyAdminSessionToken } from '@/lib/adminAuth'
 
 /**
  * DELETE CASCADE — LGPD Art. 16 / Direito ao Esquecimento
@@ -66,32 +67,37 @@ export async function POST(req: NextRequest) {
   let lastError: string | null = null
 
   try {
-    // 1. Validar token HMAC
+    // 1. Autorização. AUD-WS08: antes só existia o caminho do token HMAC de
+    // exclusão — que NENHUMA função no código sabia emitir, tornando o endpoint
+    // inalcançável. Agora aceitamos também o token de SESSÃO admin (que a UI
+    // já possui); o userId vem do corpo e a sessão precisa ser de admin.
     const authHeader = req.headers.get('authorization')
-    const verification = await verifyDeleteToken(authHeader)
+    let targetUserId: string | undefined
 
-    if (!verification.valid || !verification.userId) {
-      return NextResponse.json(
-        { error: 'Não autorizado. Token HMAC inválido ou ausente.' },
-        { status: 401 }
-      )
+    const session = verifyAdminSessionToken(authHeader)
+    if (session.valid) {
+      // Admin autenticado: o userId a excluir vem do corpo da requisição.
+      let body: { userId?: string }
+      try {
+        body = await req.json()
+      } catch {
+        return NextResponse.json({ error: 'Corpo da requisição inválido.' }, { status: 400 })
+      }
+      if (!body.userId) {
+        return NextResponse.json({ error: 'userId é obrigatório.' }, { status: 400 })
+      }
+      targetUserId = body.userId
+    } else {
+      // Caminho original: token HMAC de exclusão (gerado por generateDeleteToken).
+      const verification = await verifyDeleteToken(authHeader)
+      if (!verification.valid || !verification.userId) {
+        return NextResponse.json(
+          { error: 'Não autorizado. Token HMAC inválido ou ausente.' },
+          { status: 401 }
+        )
+      }
+      targetUserId = verification.userId
     }
-
-    let body: { userId?: string }
-    try {
-      body = await req.json()
-    } catch {
-      return NextResponse.json({ error: 'Corpo da requisição inválido.' }, { status: 400 })
-    }
-
-    if (body.userId && body.userId !== verification.userId) {
-      return NextResponse.json(
-        { error: 'userId do token e do corpo não conferem.' },
-        { status: 403 }
-      )
-    }
-
-    const targetUserId = body.userId || verification.userId
     const clientIP = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || 'unknown'
 
     console.log(`[LGPD-Cascade] Iniciando exclusão para userId=${targetUserId}, ip=${clientIP}`)

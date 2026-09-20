@@ -41,6 +41,28 @@ export function generateAdminSessionToken(email: string, role: 'superadmin' | 'a
 }
 
 /**
+ * AUD-WS08: token de exclusão LGPD em cascata. O endpoint
+ * /api/admin/delete-user-data exige um token com userId, mas NENHUMA função
+ * no código sabia emiti-lo — a feature documentada como ativa era
+ * inalcançável. Formato igual ao de sessão (payloadBase64.signature HMAC).
+ * Curta validade (10 min): é uma operação destrutiva.
+ */
+export function generateDeleteToken(userId: string): string {
+  const adminSecret = getAdminSecret()
+  const payload: { userId: string; timestamp: number; exp: number } = {
+    userId,
+    timestamp: Date.now(),
+    exp: Date.now() + 10 * 60 * 1000, // 10 minutos
+  }
+  const payloadBase64 = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  const signature = crypto
+    .createHmac('sha256', adminSecret)
+    .update(payloadBase64)
+    .digest('base64url')
+  return `${payloadBase64}.${signature}`
+}
+
+/**
  * Valida a integridade e expiração do token de sessão administrativa.
  * Retorna { valid: false } em qualquer cenário inseguro (fail-closed).
  */

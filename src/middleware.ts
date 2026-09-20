@@ -8,12 +8,27 @@ const BLOCKED_IPS = new Set<string>([])
 const hits = new Map<string, { count: number; reset: number }>()
 
 function getIp(req: NextRequest): string {
-  return (
-    req.headers.get('cf-connecting-ip')?.trim() ||
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('x-real-ip')?.trim() ||
-    'unknown'
-  )
+  // AUD-WS05: cf-connecting-ip é definido PELA CLOUDFLARE no edge — não pode ser
+  // forjado pelo cliente e é a fonte correta do IP real. x-forwarded-for só é
+  // confiável atrás de um proxy que a gente controle; no tráfego direto ele é
+  // um header qualquer, totalmente spoofável, e era o que alimentava todos os
+  // rate limits e bans (ineficazes contra ataques que simplesmente mudavam o
+  // header). Prioridade: Cloudflare > fallback.
+  const cfIp = req.headers.get('cf-connecting-ip')?.trim()
+  if (cfIp) return cfIp
+
+  // Sem Cloudflare na frente: x-forwarded-for NÃO é confiável. Usamos mesmo
+  // assim (é tudo que temos num deploy direto), mas logamos para que o time
+  // saiba que os limites por IP podem ser contornados nesse cenário.
+  const xff = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  if (xff) {
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('[middleware] Requisição sem cf-connecting-ip — rate limit por IP pode ser contornado (x-forwarded-for não confiável).')
+    }
+    return xff
+  }
+
+  return req.headers.get('x-real-ip')?.trim() || 'unknown'
 }
 
 function limited(key: string, limit: number, windowMs: number): boolean {
