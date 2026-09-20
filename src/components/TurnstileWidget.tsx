@@ -54,11 +54,26 @@ export default function TurnstileWidget({ siteKey, onToken }: Props) {
       s.async = true
       s.defer = true
       s.onload = render
+      // AUD-WS(B): marca para poder remover — antes cada (re)montagem
+      // injetava mais uma <script> no <head> e nenhuma saia.
+      s.dataset.turnstileLoader = '1'
       document.head.appendChild(s)
     }
 
     return () => {
       cancelled = true
+      // AUD-WS(B): o cleanup anterior so setava uma flag — o widget
+      // renderizado e a <script> injetada ficavam orfaos no DOM.
+      if (widgetId) {
+        try {
+          window.turnstile?.remove(widgetId)
+        } catch {
+          /* ignore */
+        }
+        widgetId = null
+      }
+      const loader = document.querySelector('script[data-turnstile-loader]')
+      if (loader && loader.parentNode) loader.parentNode.removeChild(loader)
     }
   }, [siteKey])
 
