@@ -18,3 +18,13 @@ env:
     value: "1:626274351085:web:7f43fb701afdb7ab04d9e4"
   - variable: ADMIN_TOTP_SECRET
     secret: ADMIN_TOTP_SECRET
+  # AUD-WS03: as duas abaixo eram as unicas que o codigo realmente precisa e
+  # estavam FALTANDO — sem elas todo request autenticado falha (hard-fail do
+  # adminAuth) e qualquer toque no banco morre (connectionString undefined).
+  # Segredos sao referenciados (nao embedidos); crie no Secret Manager do GCP:
+  #   gcloud secrets create ADMIN_SESSION_SECRET --replication-policy=automatic
+  #   gcloud secrets create DATABASE_URL --replication-policy=automatic
+  - variable: ADMIN_SESSION_SECRET
+    secret: ADMIN_SESSION_SECRET
+  - variable: DATABASE_URL
+    secret: DATABASE_URL
