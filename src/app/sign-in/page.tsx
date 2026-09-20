@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, Suspense } from 'react'
+import { useState, useRef, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { LogIn, UserPlus, ShieldCheck, KeyRound, Clock, Activity, Lock, Mail, User } from 'lucide-react'
 import TurnstileWidget from '@/components/TurnstileWidget'
@@ -13,7 +13,7 @@ function InactivityBanner() {
     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-center gap-2.5">
       <Clock className="text-amber-600 shrink-0" size={18} />
       <span>
-        <strong>Sessão encerrada:</strong> Desconexão automática após 30 minutos de inatividade. Por favor, entre novamente.
+        <strong>Sessão encerrada:</strong> Desconexão automática após 10 minutos de inatividade. Por favor, entre novamente.
       </span>
     </div>
   )
@@ -32,6 +32,17 @@ export default function SignInPage() {
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
   const router = useRouter()
+
+  // AUD-WS(B): o setTimeout de redirect nao tinha cleanup — se o operador
+  // saisse da tela (ou o componente desmontasse por outra razao) nos 1s da
+  // mensagem de sucesso, o timer disparava router.push em componente
+  // desmontado. Ref + cleanup no unmount.
+  const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    return () => {
+      if (redirectTimer.current) clearTimeout(redirectTimer.current)
+    }
+  }, [])
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -103,7 +114,7 @@ export default function SignInPage() {
         sessionStorage.setItem('braga_admin_token', data.token)
         sessionStorage.setItem('braga_admin_auth', JSON.stringify({ email, role: 'admin', ts: Date.now() }))
       }
-      setTimeout(() => {
+      redirectTimer.current = setTimeout(() => {
         router.push('/dashboard')
       }, 1000)
     } catch (err: unknown) {

@@ -150,6 +150,9 @@ export async function GET(request: Request) {
     }
 
     if (search) {
+      // AUD-WS(B): LIKE trata % e _ do input como CURINGAS — buscar "100%"
+      // casava com todas as linhas. Escapa antes de envolver em %...%.
+      const escaped = search.replace(/[%_\\]/g, '\\$&')
       conditions.push(`(
         LOWER(message)     LIKE $${idx}   OR
         LOWER(title)       LIKE $${idx}   OR
@@ -157,7 +160,7 @@ export async function GET(request: Request) {
         LOWER(user_email)  LIKE $${idx}   OR
         LOWER(device_info) LIKE $${idx}
       )`)
-      values.push(`%${search}%`)
+      values.push(`%${escaped}%`)
       idx++
     }
 
@@ -365,5 +368,3 @@ export async function PATCH(request: Request) {
     return Response.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
   }
 }
-
-export { NextResponse }

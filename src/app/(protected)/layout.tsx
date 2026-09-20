@@ -42,7 +42,7 @@ export default function ProtectedLayout({
 
   return (
     <div className="flex min-h-screen bg-gray-50">
-      {/* Rastreamento global de inatividade e auto-logout (30 min) */}
+      {/* Rastreamento global de inatividade e auto-logout (10 min) */}
       <InactivityTracker />
 
       {/* Overlay backdrop (mobile only) */}
