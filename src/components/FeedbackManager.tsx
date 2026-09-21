@@ -97,6 +97,20 @@ export default function FeedbackManager() {
   const [deletingUser, setDeletingUser] = useState(false)
   const [exportLoading, setExportLoading] = useState<string | null>(null)
 
+  // AUD-WS(M): modais tinham role="dialog"/aria-modal mas sem Esc-to-close
+  // nem focus-trap. Esc fecha — padrão WAI-ARIA para dialogs modais.
+  useEffect(() => {
+    if (!selectedItem && !previewImage) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewImage(null)
+        setSelectedItem(null)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [selectedItem, previewImage])
+
   const fetchFeedbacks = useCallback(async (signal?: AbortSignal) => {
     try {
       setLoading(true)

@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
 import { pool, initDatabase } from '@/lib/db'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
@@ -176,8 +175,18 @@ export async function GET(request: Request) {
     const offset     = (page - 1) * limit
 
     // --- Registros paginados ---
+    // AUD-WS(M): antes era SELECT * — puxava screenshot_base64 (PNG/JPEG
+    // inteiros, potencialmente MB por linha) de CADA item do listagem. A
+    // coluna só precisa saber SE existe (mesma lógica do export/readFeedbacks).
     const itemsRes = await pool.query(
-      `SELECT * FROM feedback ${whereClause} ORDER BY is_high_priority DESC, created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
+      `SELECT id, user_id, user_email, user_name, category, title, message,
+              input_method, app_version, device_info, status,
+              is_high_priority, risk_reason, created_at, updated_at,
+              (screenshot_base64 IS NOT NULL) AS has_screenshot_base64,
+              screenshot_url
+       FROM feedback ${whereClause}
+       ORDER BY is_high_priority DESC, created_at DESC
+       LIMIT $${idx++} OFFSET $${idx++}`,
       [...values, limit, offset]
     )
     const items = itemsRes.rows.map(rowToRecord)

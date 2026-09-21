@@ -9,6 +9,12 @@ import { getClientIp, isBlocked, checkRateLimit } from './lib/rate-limiter'
 // Edge Runtime e as rotas em Node, então os Maps continuam separados por
 // arquitetura — unificar a LÓGICA é o que esta correção entrega; a fronteira
 // Edge/Node é do próprio Next.js.)
+//
+// AUD-WS(M)/CSP: testei CSP com nonce por request aqui no middleware — o
+// Next 16.3 NÃO aplica o nonce aos payloads RSC (self.__next_f.push) que ele
+// mesmo injeta como <script> inline (verificado com build + curl na página
+// real: os tags continuam sem nonce). A política ficou estática no
+// next.config.ts, onde 'unsafe-eval' pôde ser removido com segurança.
 
 export function middleware(req: NextRequest) {
   const ip = getClientIp(req)
@@ -44,5 +50,8 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/api/:path*', '/sign-in', '/'],
+  // AUD-WS06 (resíduo): /dashboard ficava de fora — a página só tinha o gate
+  // client-side; um IP banido ou em flood de requisições não era barrado nem
+  // limitado nas telas do painel. Agora o middleware cobre o painel inteiro.
+  matcher: ['/api/:path*', '/sign-in', '/', '/dashboard/:path*'],
 }

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { pool, initDatabase } from '@/lib/db'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
+import { isIpBlocked, recordHit } from '@/lib/security'
 
 /**
  * DELETE CASCADE — LGPD Art. 16 / Direito ao Esquecimento
@@ -66,6 +68,19 @@ export async function POST(req: NextRequest) {
   let successCount = 0
   let lastError: string | null = null
 
+  // AUD-WS(M): rate limit + blocklist — esta era a ÚNICA rota sem proteção,
+  // e é a mais destrutiva do painel. Limite baixo (5/min): exclusão LGPD não
+  // é operação de alto volume.
+  const ip = getClientIp(req)
+  if (await isIpBlocked(ip)) {
+    return NextResponse.json({ error: 'Acesso bloqueado.' }, { status: 403 })
+  }
+  await recordHit(ip, '/api/admin/delete-user-data').catch(() => {})
+  const rateCheck = checkRateLimit(`lgpd_delete_${ip}`, 5, 60000)
+  if (!rateCheck.allowed) {
+    return NextResponse.json({ error: 'Muitas tentativas. Aguarde 1 minuto.' }, { status: 429 })
+  }
+
   try {
     // 1. Autorização. AUD-WS08: antes só existia o caminho do token HMAC de
     // exclusão — que NENHUMA função no código sabia emitir, tornando o endpoint
@@ -73,10 +88,14 @@ export async function POST(req: NextRequest) {
     // já possui); o userId vem do corpo e a sessão precisa ser de admin.
     const authHeader = req.headers.get('authorization')
     let targetUserId: string | undefined
+    // AUD-WS(M): antes o admin_email do log era hardcoded; agora vem da
+    // sessão de quem realmente executou a exclusão (trilha de auditoria real).
+    let adminEmail = 'system@bragasaude.app'
 
     const session = verifyAdminSessionToken(authHeader)
     if (session.valid) {
       // Admin autenticado: o userId a excluir vem do corpo da requisição.
+      if (session.email) adminEmail = session.email
       let body: { userId?: string }
       try {
         body = await req.json()
@@ -98,7 +117,7 @@ export async function POST(req: NextRequest) {
       }
       targetUserId = verification.userId
     }
-    const clientIP = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || 'unknown'
+    const clientIP = ip
 
     console.log(`[LGPD-Cascade] Iniciando exclusão para userId=${targetUserId}, ip=${clientIP}`)
 
@@ -108,17 +127,13 @@ export async function POST(req: NextRequest) {
     try {
       await client.query('BEGIN')
 
-      // FASE 1: Feedbacks do usuário
-      try {
-        await client.query(
-          `DELETE FROM feedback WHERE user_id = $1`, [targetUserId]
-        )
-        deletedTables.push('feedback')
-        successCount++
-      } catch (err) {
-        lastError = `feedback: ${err instanceof Error ? err.message : String(err)}`
-        console.error('[LGPD-Cascade]', lastError)
-      }
+      // FASE 1: Feedbacks do usuário — crítica: se falhar, NÃO podemos
+      // commitar uma exclusão parcial (LGPD). Propaga → ROLLBACK.
+      await client.query(
+        `DELETE FROM feedback WHERE user_id = $1`, [targetUserId]
+      )
+      deletedTables.push('feedback')
+      successCount++
 
       // FASE 2: Tabelas de saúde (cascata pelo userId — todas as tabelas do schema)
       const healthTables = [
@@ -139,22 +154,21 @@ export async function POST(req: NextRequest) {
           if ((res.rowCount ?? 0) > 0 || res.rowCount === null) {
             deletedTables.push(table)
           }
-        } catch {
-          // Tabela pode não existir ainda — não é erro crítico
+        } catch (err) {
+          // 42P01 = relation undefined; 42703 = column undefined. Schema
+          // desta versão não tem a tabela/coluna — tolerado. QUALQUER outro
+          // erro (lock, permissão, CHECK) aborta a transação inteira.
+          const code = (err as { code?: string }).code
+          if (code !== '42P01' && code !== '42703') throw err
         }
       }
 
-      // FASE 3: Perfil principal
-      try {
-        await client.query(`DELETE FROM profiles WHERE id = $1`, [targetUserId])
-        deletedTables.push('profiles')
-        successCount++
-      } catch (err) {
-        lastError = `profiles: ${err instanceof Error ? err.message : String(err)}`
-        console.error('[LGPD-Cascade]', lastError)
-      }
+      // FASE 3: Perfil principal — crítica pelo mesmo motivo da FASE 1.
+      await client.query(`DELETE FROM profiles WHERE id = $1`, [targetUserId])
+      deletedTables.push('profiles')
+      successCount++
 
-      // FASE 4: Log de auditoria
+      // FASE 4: Log de auditoria — não bloqueia a exclusão se o log falhar.
       try {
         await client.query(
           `INSERT INTO user_deletion_log
@@ -164,7 +178,7 @@ export async function POST(req: NextRequest) {
           [
             targetUserId, clientIP,
             deletedTables.join(','),
-            'system@bragasaude.app',
+            adminEmail,
           ]
         ).catch(() => {
           // Tabela de log pode não existir — não bloqueia

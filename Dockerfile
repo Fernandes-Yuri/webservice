@@ -32,7 +32,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN addgroup --system --gid 1001 nodejs \
  && adduser  --system --uid 1001 nextjs
 
-COPY --from=builder /app/public           ./public
+# AUD-WS(B)/regressão: public/ foi removido na limpeza de assets boilerplate
+# (commit 6f03ea9) — nenhum código referencia esses arquivos. A cópia abaixo
+# quebrava o build standalone ("COPY --from=builder /app/public: not found").
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static     ./.next/static
 

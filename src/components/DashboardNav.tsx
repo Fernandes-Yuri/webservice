@@ -13,6 +13,14 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
   const handleSignOut = async () => {
     if (typeof window !== 'undefined') {
       sessionStorage.clear()
+      // AUD-WS07 (resíduo): o timestamp de atividade fica no localStorage
+      // (InactivityTracker) e sobrevivia ao logout — uma sessão nova herdava
+      // a "última atividade" de um operador que já saiu. Limpa junto.
+      try {
+        localStorage.removeItem('braga_last_activity')
+      } catch {
+        // sem localStorage disponível
+      }
       // AUD-WS07: sessionStorage é POR ABA — o logout só invalidava a aba atual.
       // As demais mantinham a sessão órfã (válida por 24h no servidor). Agora
       // avisamos todas as abas via BroadcastChannel (fallback: storage event).
