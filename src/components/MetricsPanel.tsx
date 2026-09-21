@@ -3,10 +3,15 @@
 /**
  * Painel de métricas do produto (D-WS1 / D50).
  *
- * Todos os números vêm do Gateway API por SERVICE_TOKEN — o portal nunca
- * toca no RDS. As métricas são aggregate-only: o gateway só devolve
- * contagens e suprime buckets com menos de 5 usuários (k-anonimato), então
- * nenhum número aqui isola um indivíduo.
+ * Todos os números vêm do Gateway API, mas o browser NUNCA o chama direto:
+ * cada métrica passa por uma rota do próprio portal (/api/admin/metrics/*)
+ * que verifica a sessão admin (HMAC) no servidor e só então usa o
+ * SERVICE_TOKEN. O token de serviço fica no servidor, nunca no bundle do
+ * cliente — credencial de máquina não é confiável no browser.
+ *
+ * As métricas são aggregate-only: o gateway só devolve contagens e suprime
+ * buckets com menos de 5 usuários (k-anonimato), então nenhum número aqui
+ * isola um indivíduo.
  *
  * Não há dados de saúde, nomes ou e-mails nesta tela — nunca.
  */
@@ -18,16 +23,23 @@ import {
   BarChart3,
   AlertTriangle,
 } from 'lucide-react'
-import {
-  getActiveUsersMetrics,
-  getEngagementMetrics,
-  getNotificationsMetrics,
-  getFeatureUsageMetrics,
-  type ActiveUsersMetrics,
-  type EngagementMetrics,
-  type NotificationsMetrics,
-  type FeatureUsageMetrics,
+import type {
+  ActiveUsersMetrics,
+  EngagementMetrics,
+  NotificationsMetrics,
+  FeatureUsageMetrics,
 } from '@/lib/gateway'
+
+/** Chamada autenticada ao portal (não ao gateway): sessão admin no header. */
+async function adminFetch<T>(path: string): Promise<T> {
+  const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
+  const res = await fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  const data = await res.json()
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || `Falha ao carregar (${res.status}).`)
+  }
+  return data as T
+}
 
 type Carregando = { [k: string]: boolean }
 type Erros = { [k: string]: string | null }
@@ -45,28 +57,28 @@ export default function MetricsPanel() {
       [
         'ativos',
         async () => {
-          const r = await getActiveUsersMetrics(7)
+          const r = await adminFetch<ActiveUsersMetrics>('/api/admin/metrics/active-users?days=7')
           setAtivos(r)
         },
       ],
       [
         'engaj',
         async () => {
-          const r = await getEngagementMetrics()
+          const r = await adminFetch<EngagementMetrics>('/api/admin/metrics/engagement')
           setEngaj(r)
         },
       ],
       [
         'notif',
         async () => {
-          const r = await getNotificationsMetrics()
+          const r = await adminFetch<NotificationsMetrics>('/api/admin/metrics/notifications')
           setNotif(r)
         },
       ],
       [
         'uso',
         async () => {
-          const r = await getFeatureUsageMetrics(30)
+          const r = await adminFetch<FeatureUsageMetrics>('/api/admin/metrics/feature-usage?days=30')
           setUso(r)
         },
       ],
