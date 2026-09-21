@@ -2,13 +2,14 @@
 
 import { useAuth } from '@/lib/auth'
 import { useState } from 'react'
-import { MessageSquareHeart, Shield, BarChart3 } from 'lucide-react'
+import { MessageSquareHeart, Shield, BarChart3, KeyRound } from 'lucide-react'
 import FeedbackManager from '@/components/FeedbackManager'
 import MetricsPanel from '@/components/MetricsPanel'
+import SecurityPanel from '@/components/SecurityPanel'
 
 export default function DashboardPage() {
   const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState<'feedback' | 'metrics'>('feedback')
+  const [activeTab, setActiveTab] = useState<'feedback' | 'metrics' | 'security'>('feedback')
 
   void user // usado indiretamente via auth
 
@@ -41,6 +42,18 @@ export default function DashboardPage() {
             <BarChart3 size={18} />
             Métricas
           </button>
+          <button
+            onClick={() => setActiveTab('security')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
+              activeTab === 'security'
+                ? 'text-white shadow-sm'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+            style={activeTab === 'security' ? { background: '#00A884' } : {}}
+          >
+            <KeyRound size={18} />
+            Segurança
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border"
@@ -50,7 +63,13 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {activeTab === 'feedback' ? <FeedbackManager /> : <MetricsPanel />}
+      {activeTab === 'feedback' ? (
+        <FeedbackManager />
+      ) : activeTab === 'metrics' ? (
+        <MetricsPanel />
+      ) : (
+        <SecurityPanel />
+      )}
     </div>
   )
 }

@@ -30,6 +30,11 @@ export default function SignInPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
+  // D-WS4: login em dois passos (senha -> TOTP da conta / codigo de recuperacao)
+  const [loginStep, setLoginStep] = useState<'password' | 'totp'>('password')
+  const [totpLoginCode, setTotpLoginCode] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
   const router = useRouter()
 
@@ -60,6 +65,18 @@ export default function SignInPage() {
         throw new Error(data.message || 'Credenciais inválidas.')
       }
 
+      // D-WS4: senha aceita, mas a conta tem 2FA ativo — o servidor NAO
+      // emite token neste passo. Vai pro segundo fator (TOTP da conta ou
+      // codigo de recuperacao) antes de conceder qualquer acesso.
+      if (data.requiresTotp) {
+        setLoginStep('totp')
+        setUseRecovery(false)
+        setTotpLoginCode('')
+        setRecoveryCode('')
+        setLoading(false)
+        return
+      }
+
       if (data.token && typeof window !== 'undefined') {
         sessionStorage.setItem('braga_admin_token', data.token)
         sessionStorage.setItem('braga_admin_auth', JSON.stringify({ email, role: data.user?.role, ts: Date.now() }))
@@ -67,6 +84,51 @@ export default function SignInPage() {
       router.push('/dashboard')
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erro ao realizar login.')
+      setLoading(false)
+    }
+  }
+
+  // D-WS4 — Segundo passo: reenvia email+senha (ja validados no passo 1)
+  // junto com o TOTP da conta, ou um codigo de recuperacao de uso unico.
+  const handleLoginStep2Submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    setSuccessMsg(null)
+
+    const digits = totpLoginCode.replace(/\D/g, '')
+    if (useRecovery) {
+      if (!recoveryCode.trim()) {
+        setError('Digite um código de recuperação.')
+        return
+      }
+    } else if (digits.length !== 6) {
+      setError('Digite o código de 6 dígitos do Google Authenticator.')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const res = await fetch('/api/auth/login-step2', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          useRecovery
+            ? { email, password, recoveryCode: recoveryCode.trim() }
+            : { email, password, totpCode: digits }
+        )
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Falha na autenticação em dois fatores.')
+      }
+
+      if (data.token && typeof window !== 'undefined') {
+        sessionStorage.setItem('braga_admin_token', data.token)
+        sessionStorage.setItem('braga_admin_auth', JSON.stringify({ email, role: data.user?.role, ts: Date.now() }))
+      }
+      router.push('/dashboard')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro ao confirmar o segundo fator.')
       setLoading(false)
     }
   }
@@ -169,7 +231,7 @@ export default function SignInPage() {
           <div className="flex p-1 bg-gray-100 rounded-xl border border-gray-200 text-sm font-medium">
             <button
               type="button"
-              onClick={() => { setMode('login'); setError(null); setSuccessMsg(null) }}
+              onClick={() => { setMode('login'); setLoginStep('password'); setError(null); setSuccessMsg(null) }}
               className={`flex-1 py-2 text-center rounded-lg transition ${
                 mode === 'login'
                   ? 'bg-white text-gray-900 shadow-sm font-semibold'
@@ -180,7 +242,7 @@ export default function SignInPage() {
             </button>
             <button
               type="button"
-              onClick={() => { setMode('register'); setError(null); setSuccessMsg(null) }}
+              onClick={() => { setMode('register'); setLoginStep('password'); setError(null); setSuccessMsg(null) }}
               className={`flex-1 py-2 text-center rounded-lg transition ${
                 mode === 'register'
                   ? 'bg-white text-gray-900 shadow-sm font-semibold'
@@ -210,7 +272,84 @@ export default function SignInPage() {
           )}
 
           {mode === 'login' ? (
-            /* FORMULÁRIO DE LOGIN */
+            loginStep === 'totp' ? (
+            /* D-WS4 — PASSO 2: SEGUNDO FATOR (TOTP DA CONTA OU RECUPERAÇÃO) */
+            <form onSubmit={handleLoginStep2Submit} className="space-y-4">
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2.5 leading-relaxed">
+                <ShieldCheck className="text-emerald-700 shrink-0 mt-0.5" size={18} />
+                <span>
+                  Senha verificada. Esta conta usa <strong>autenticação em dois fatores</strong>. Digite o código do seu Google Authenticator.
+                </span>
+              </div>
+
+              {!useRecovery ? (
+                <div>
+                  <label htmlFor="login-totp" className="block text-xs font-semibold uppercase text-emerald-800 mb-1.5 flex items-center justify-between">
+                    <span>Código do Autenticador (6 dígitos)</span>
+                    <KeyRound size={14} className="text-emerald-700" />
+                  </label>
+                  <input
+                    type="text"
+                    id="login-totp"
+                    maxLength={6}
+                    value={totpLoginCode}
+                    onChange={(e) => setTotpLoginCode(e.target.value.replace(/\D/g, ''))}
+                    required
+                    autoFocus
+                    className="w-full tracking-widest text-center text-xl font-mono px-3.5 py-2.5 border-2 border-emerald-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 bg-emerald-50/30"
+                    style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                    placeholder="000000"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="login-recovery" className="block text-xs font-semibold uppercase text-emerald-800 mb-1.5">
+                    Código de Recuperação (uso único)
+                  </label>
+                  <input
+                    type="text"
+                    id="login-recovery"
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                    required
+                    autoFocus
+                    className="w-full tracking-widest text-center text-base font-mono px-3.5 py-2.5 border-2 border-emerald-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 bg-emerald-50/30"
+                    style={{ '--tw-ring-color': '#00A884' } as React.CSSProperties}
+                    placeholder="ABCD-1234-EFGH"
+                  />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => { setUseRecovery((v) => !v); setError(null) }}
+                className="text-xs text-gray-500 hover:text-emerald-700 transition w-full text-center"
+              >
+                {useRecovery
+                  ? 'Usar o código do Google Authenticator'
+                  : 'Sem acesso ao autenticador? Usar um código de recuperação'}
+              </button>
+
+              <button
+                type="submit"
+                disabled={loading || (useRecovery ? !recoveryCode.trim() : totpLoginCode.length !== 6)}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
+                style={{ background: loading ? '#007a60' : '#00A884' }}
+              >
+                <ShieldCheck size={17} />
+                {loading ? 'Confirmando...' : 'Confirmar e Entrar'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setLoginStep('password'); setError(null); setTotpLoginCode(''); setRecoveryCode(''); setUseRecovery(false) }}
+                className="text-xs text-gray-400 hover:text-gray-700 transition w-full text-center"
+              >
+                ← Voltar para a senha
+              </button>
+            </form>
+            ) : (
+            /* PASSO 1: E-MAIL + SENHA */
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label htmlFor="login-email" className="block text-xs font-semibold uppercase text-gray-600 mb-1.5">
@@ -264,6 +403,7 @@ export default function SignInPage() {
                 {loading ? 'Autenticando...' : 'Entrar no Sistema'}
               </button>
             </form>
+            )
           ) : (
             /* FORMULÁRIO DE CADASTRO COM TOTP MASTER */
             <form onSubmit={handleRegisterSubmit} className="space-y-4">
