@@ -49,6 +49,12 @@ export async function initDatabase() {
         created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
         last_login_at    TIMESTAMPTZ
       );
+
+      -- D-WS4: 2FA por conta (TOTP proprio de cada admin + codigos de
+      -- recuperacao de uso unico). Idempotente, segue o padrao IF NOT EXISTS.
+      ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_secret         VARCHAR(255);
+      ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_enabled        BOOLEAN     NOT NULL DEFAULT FALSE;
+      ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_recovery_codes TEXT[]      NOT NULL DEFAULT '{}';
     `)
     console.log('[DB] Tabelas "feedback" e "admin_users" verificadas/criadas com sucesso.')
   } finally {

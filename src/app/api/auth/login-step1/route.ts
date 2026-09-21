@@ -52,7 +52,7 @@ export async function POST(request: Request) {
 
     // 1. Tenta autenticar na base de usuários cadastrados (admin_users)
     const dbUserRes = await pool.query(
-      'SELECT id, email, password_hash, name, role FROM admin_users WHERE email = $1 LIMIT 1',
+      'SELECT id, email, password_hash, name, role, totp_enabled FROM admin_users WHERE email = $1 LIMIT 1',
       [inputEmail]
     )
 
@@ -65,6 +65,18 @@ export async function POST(request: Request) {
           success: false,
           message: 'Credenciais inválidas. Verifique seu e-mail e sua senha.'
         }, { status: 401 })
+      }
+
+      // D-WS4: se a conta tem 2FA ativo, a senha so nao basta. O segundo
+      // passo (TOTP da conta ou codigo de recuperacao de uso unico) e
+      // validado em /api/auth/login-step2. Aqui nao emitimos token de
+      // sessao — nenhum acesso e concedido so com a senha.
+      if (user.totp_enabled) {
+        return NextResponse.json({
+          success: true,
+          requiresTotp: true,
+          message: 'Autenticação em dois fatores necessária.'
+        })
       }
 
       // Atualiza data do último login
