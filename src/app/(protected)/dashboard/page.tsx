@@ -2,12 +2,13 @@
 
 import { useAuth } from '@/lib/auth'
 import { useState } from 'react'
-import { MessageSquareHeart, Shield } from 'lucide-react'
+import { MessageSquareHeart, Shield, BarChart3 } from 'lucide-react'
 import FeedbackManager from '@/components/FeedbackManager'
+import MetricsPanel from '@/components/MetricsPanel'
 
 export default function DashboardPage() {
   const { user } = useAuth()
-  const [activeTab] = useState<'feedback'>('feedback')
+  const [activeTab, setActiveTab] = useState<'feedback' | 'metrics'>('feedback')
 
   void user // usado indiretamente via auth
 
@@ -17,6 +18,7 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-200 pb-3">
         <div className="flex items-center gap-2 flex-wrap">
           <button
+            onClick={() => setActiveTab('feedback')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
               activeTab === 'feedback'
                 ? 'text-white shadow-sm'
@@ -27,16 +29,28 @@ export default function DashboardPage() {
             <MessageSquareHeart size={18} />
             Sugestões &amp; Reclamações
           </button>
+          <button
+            onClick={() => setActiveTab('metrics')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
+              activeTab === 'metrics'
+                ? 'text-white shadow-sm'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+            style={activeTab === 'metrics' ? { background: '#00A884' } : {}}
+          >
+            <BarChart3 size={18} />
+            Métricas
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border"
           style={{ background: '#e6faf5', borderColor: '#b2f0e0', color: '#005c46' }}>
           <Shield size={14} style={{ color: '#00A884' }} className="flex-shrink-0" />
-          <span className="font-medium">Acesso Seguro · PostgreSQL</span>
+          <span className="font-medium">Acesso Seguro · Gateway API</span>
         </div>
       </div>
 
-      <FeedbackManager />
+      {activeTab === 'feedback' ? <FeedbackManager /> : <MetricsPanel />}
     </div>
   )
 }

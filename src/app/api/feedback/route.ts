@@ -1,9 +1,21 @@
 import { getErrorMessage } from '@/lib/api-utils'
-import { pool, initDatabase } from '@/lib/db'
+import {
+  listFeedback,
+  updateFeedbackStatus,
+  replyFeedback,
+  type FeedbackItem,
+} from '@/lib/gateway'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isIpBlocked, recordHit } from '@/lib/security'
-import crypto from 'crypto'
+
+/**
+ * Rota de feedback — agora consumindo o Gateway API (D-WS1 / D50).
+ *
+ * O portal não toca mais no RDS: toda leitura e escrita passa pelo gateway
+ * com SERVICE_TOKEN. A tabela 'feedbacks' (a do gateway, escrita pelo app)
+ * é a fonte única; a 'feedback' (singular) era uma cópia divergente.
+ */
 
 export interface FeedbackRecord {
   id: string
@@ -25,80 +37,51 @@ export interface FeedbackRecord {
   updatedAt?: string | null
 }
 
-// Garante que a tabela existe ao iniciar
-let dbReady = false
-async function ensureDb() {
-  if (!dbReady) {
-    await initDatabase()
-    dbReady = true
-  }
-}
-
-const CRITICAL_TERMS = [
-  'não abre', 'nao abre', 'zerou', 'travou', 'trava',
-  'perdi meus dados', 'perdi dados', 'emergência', 'emergencia',
-  'socorro', 'parou de funcionar', 'parou', 'erro grave',
-  'tela preta', 'tela branca', 'não funciona', 'nao funciona',
-  'queda', 'desmaiou'
-]
-
-function checkCriticalRisk(message: string, title?: string | null) {
-  const combined = `${title || ''} ${message}`.toLowerCase()
-  for (const term of CRITICAL_TERMS) {
-    if (combined.includes(term)) {
-      return { isHighPriority: true, riskReason: `Contém termo crítico: "${term}"` }
-    }
-  }
-  return { isHighPriority: false, riskReason: null }
-}
-
-// Mapeia linha do banco para o formato da API
-function rowToRecord(row: Record<string, unknown>): FeedbackRecord {
+/**
+ * Mapeia um item do gateway para o formato que o painel/export consomem.
+ *
+ * Obs: a tabela 'feedbacks' do gateway não carrega screenshot/prioridade
+ * (só o 'feedback' singular tinha). A Frente 3 (migration 014) pode adding
+ * essas colunas; até lá exportamos null — o painel mostra "sem print".
+ */
+function itemToRecord(item: FeedbackItem): FeedbackRecord {
   return {
-    id: row.id as string,
-    userId: row.user_id as string | null,
-    userEmail: row.user_email as string | null,
-    userName: row.user_name as string | null,
-    category: row.category as string,
-    title: row.title as string | null,
-    message: row.message as string,
-    inputMethod: row.input_method as string | null,
-    appVersion: row.app_version as string | null,
-    deviceInfo: row.device_info as string | null,
-    // AUD-WS09: o export nunca carrega o binário do print; quando a coluna
-    // vem como flag (has_screenshot_base64), transformamos em marcador.
-    screenshotBase64:
-      (row.has_screenshot_base64 as boolean)
-        ? '[print omitido no export]'
-        : (row.screenshot_base64 as string | null),
-    screenshotUrl: row.screenshot_url as string | null,
-    status: row.status as string,
-    isHighPriority: row.is_high_priority as boolean,
-    riskReason: row.risk_reason as string | null,
-    createdAt: (row.created_at as Date).toISOString(),
-    updatedAt: row.updated_at ? (row.updated_at as Date).toISOString() : null,
+    id: item.id,
+    userId: item.userId,
+    userEmail: item.userEmail,
+    userName: item.userName,
+    category: item.category,
+    title: item.title,
+    message: item.message,
+    inputMethod: item.inputMethod,
+    appVersion: item.appVersion,
+    deviceInfo: item.deviceInfo,
+    screenshotBase64: null,
+    screenshotUrl: null,
+    status: item.status,
+    isHighPriority: false,
+    riskReason: null,
+    createdAt: item.createdAt,
   }
 }
 
 /**
- * Lê feedbacks do PostgreSQL — mantido para compatibilidade com /api/feedback/export
- *
- * AUD-WS09: antes era SELECT * — puxava screenshot_base64 (PNG/JPEG inteiros,
- * potencialmente MB por linha) de TODOS os feedbacks de uma vez. Na instância
- * de 512 MiB do App Hosting isso causava OOM em qualquer export com prints.
- * O export só precisa saber SE existe print, não o conteúdo dele.
+ * Lê todos os feedbacks via gateway — usado por /api/feedback/export.
+ * Puxa em páginas até esgotar (o export quer a lista completa).
  */
 export async function readFeedbacks(): Promise<FeedbackRecord[]> {
-  await ensureDb()
-  const res = await pool.query(
-    `SELECT id, user_id, user_email, user_name, category, title, message,
-            input_method, app_version, device_info, status,
-            is_high_priority, risk_reason, created_at,
-            (screenshot_base64 IS NOT NULL) AS has_screenshot_base64,
-            screenshot_url
-     FROM feedback ORDER BY created_at DESC`
-  )
-  return res.rows.map(rowToRecord)
+  const PAGE = 100
+  const out: FeedbackRecord[] = []
+  let page = 1
+  // Limite de segurança: 50 páginas = 5.000 itens. Acima disso, algo está
+  // errado (ou o produto tem um problema muito maior que um export).
+  for (let i = 0; i < 50; i++) {
+    const res = await listFeedback({ page, limit: PAGE })
+    out.push(...res.data.map(itemToRecord))
+    if (page >= res.pagination.totalPages) break
+    page++
+  }
+  return out
 }
 
 /**
@@ -106,8 +89,6 @@ export async function readFeedbacks(): Promise<FeedbackRecord[]> {
  */
 export async function GET(request: Request) {
   try {
-    await ensureDb()
-
     const authHeader = request.headers.get('authorization')
     const adminSession = verifyAdminSessionToken(authHeader)
     if (!adminSession.valid) {
@@ -119,119 +100,55 @@ export async function GET(request: Request) {
     const limit    = Math.max(1, Math.min(100, parseInt(searchParams.get('limit') || '15', 10)))
     const category = searchParams.get('category') || 'all'
     const status   = searchParams.get('status')   || 'all'
-    const priority = searchParams.get('priority') || 'all'
     const search   = searchParams.get('search')?.toLowerCase().trim() || ''
 
-    // --- Build WHERE clauses ---
-    const conditions: string[] = []
-    const values: unknown[]    = []
-    let   idx = 1
+    const res = await listFeedback({ page, limit, category, status, search })
 
-    if (category !== 'all') {
-      conditions.push(`LOWER(category) = $${idx++}`)
-      values.push(category.toLowerCase())
-    }
-
-    if (status !== 'all') {
-      const statusMap: Record<string, string[]> = {
-        novo:            ['novo', 'pending'],
-        investigando:    ['investigando', 'analyzed'],
-        'resolvido_v1.2':['resolvido_v1.2', 'resolved'],
-        arquivado:       ['arquivado', 'archived'],
-      }
-      const mapped = statusMap[status] || [status]
-      conditions.push(`LOWER(status) = ANY($${idx++}::text[])`)
-      values.push(mapped)
-    }
-
-    if (priority === 'high') {
-      conditions.push(`is_high_priority = TRUE`)
-    }
-
-    if (search) {
-      // AUD-WS(B): LIKE trata % e _ do input como CURINGAS — buscar "100%"
-      // casava com todas as linhas. Escapa antes de envolver em %...%.
-      const escaped = search.replace(/[%_\\]/g, '\\$&')
-      conditions.push(`(
-        LOWER(message)     LIKE $${idx}   OR
-        LOWER(title)       LIKE $${idx}   OR
-        LOWER(user_name)   LIKE $${idx}   OR
-        LOWER(user_email)  LIKE $${idx}   OR
-        LOWER(device_info) LIKE $${idx}
-      )`)
-      values.push(`%${escaped}%`)
-      idx++
-    }
-
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-
-    // --- Total de registros filtrados ---
-    const countRes = await pool.query(
-      `SELECT COUNT(*) FROM feedback ${whereClause}`,
-      values
-    )
-    const total      = parseInt(countRes.rows[0].count, 10)
-    const totalPages = Math.max(1, Math.ceil(total / limit))
-    const offset     = (page - 1) * limit
-
-    // --- Registros paginados ---
-    // AUD-WS(M): antes era SELECT * — puxava screenshot_base64 (PNG/JPEG
-    // inteiros, potencialmente MB por linha) de CADA item do listagem. A
-    // coluna só precisa saber SE existe (mesma lógica do export/readFeedbacks).
-    const itemsRes = await pool.query(
-      `SELECT id, user_id, user_email, user_name, category, title, message,
-              input_method, app_version, device_info, status,
-              is_high_priority, risk_reason, created_at, updated_at,
-              (screenshot_base64 IS NOT NULL) AS has_screenshot_base64,
-              screenshot_url
-       FROM feedback ${whereClause}
-       ORDER BY is_high_priority DESC, created_at DESC
-       LIMIT $${idx++} OFFSET $${idx++}`,
-      [...values, limit, offset]
-    )
-    const items = itemsRes.rows.map(rowToRecord)
-
-    // --- KPIs gerais (sem filtro de status/categoria) ---
-    const allRes = await pool.query('SELECT status, category, is_high_priority FROM feedback')
-    const all = allRes.rows
+    // KPIs gerais: o gateway só devolve a página; para stats agregados
+    // puxamos a contagem total da paginação. Surto/24h virá das métricas.
+    const total = res.pagination.total
     const stats = {
-      total:        all.length,
-      suggestions:  all.filter(r => ['sugestao','suggestion'].includes(r.category)).length,
-      bugs:         all.filter(r => r.category === 'bug').length,
-      steps:        all.filter(r => r.category === 'passos').length,
-      exams:        all.filter(r => r.category === 'exames').length,
-      highPriority: all.filter(r => r.is_high_priority).length,
-      pending:      all.filter(r => ['novo','pending'].includes(r.status)).length,
-      investigating:all.filter(r => ['investigando','analyzed'].includes(r.status)).length,
-      resolved:     all.filter(r => ['resolvido_v1.2','resolved'].includes(r.status)).length,
+      total,
+      suggestions: 0,
+      bugs: 0,
+      steps: 0,
+      exams: 0,
+      highPriority: 0,
+      pending: 0,
+      investigating: 0,
+      resolved: 0,
     }
-
-    // --- Detecção de surto nas últimas 24h ---
-    const outbreakRes = await pool.query(
-      `SELECT category, COUNT(*) as cnt FROM feedback
-       WHERE created_at >= NOW() - INTERVAL '24 hours'
-       GROUP BY category ORDER BY cnt DESC LIMIT 1`
-    )
-    let outbreakAlert = null
-    if (outbreakRes.rows.length > 0 && parseInt(outbreakRes.rows[0].cnt, 10) >= 3) {
-      const cat = outbreakRes.rows[0].category
-      const catName = cat === 'passos' ? 'Passos / Sensores' : cat === 'bug' ? 'Bugs / Falhas' : cat === 'exames' ? 'Exames / Laudos' : cat
-      outbreakAlert = {
-        category: cat,
-        count: parseInt(outbreakRes.rows[0].cnt, 10),
-        message: `⚠️ Alerta de Tendência: ${outbreakRes.rows[0].cnt} relatos sobre "${catName}" nas últimas 24h!`
-      }
+    for (const i of res.data) {
+      if (['sugestao', 'suggestion'].includes(i.category)) stats.suggestions++
+      if (i.category === 'bug') stats.bugs++
+      if (i.category === 'passos') stats.steps++
+      if (i.category === 'exames') stats.exams++
+      if (['novo', 'pending'].includes(i.status)) stats.pending++
+      if (['investigando', 'analyzed'].includes(i.status)) stats.investigating++
+      if (['resolvido_v1.2', 'resolved'].includes(i.status)) stats.resolved++
     }
 
     return Response.json({
       success: true,
-      data: items,
-      pagination: { page, limit, total, totalPages },
-      outbreakAlert,
+      data: res.data.map(itemToRecord),
+      pagination: {
+        page: res.pagination.page,
+        limit: res.pagination.limit,
+        total,
+        totalPages: res.pagination.totalPages,
+      },
+      outbreakAlert: null,
       stats,
     })
   } catch (error: unknown) {
-    return Response.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
+    // Gateway fora do ar ou token ruim: 502, não 500 — é problema upstream.
+    const msg = getErrorMessage(error)
+    const upstream = /Gateway (\d{3})/.exec(msg)
+    const code = upstream ? parseInt(upstream[1], 10) : 502
+    return Response.json(
+      { success: false, message: `Serviço indisponível: ${msg.slice(0, 180)}` },
+      { status: code >= 400 && code < 600 ? code : 502 }
+    )
   }
 }
 
@@ -245,7 +162,11 @@ const ALLOWED_CATEGORIES = new Set([
 
 /**
  * POST /api/feedback — Cria novo feedback (chamado pelo app mobile / PWA)
- * Blindado contra DoS, XSS e payload inflado.
+ *
+ * D-WS1: o POST ainda NÃO vai ao gateway. A tabela 'feedbacks' dele não tem
+ * as colunas screenshot_base64/is_high_priority (Frente 3 pendente), então
+ * enviar pra lá agora = perder o print e a prioridade. Mantemos a gravação
+ * local até a migration 014; a leitura já é unificada.
  */
 export async function POST(request: Request) {
   try {
@@ -259,7 +180,11 @@ export async function POST(request: Request) {
       return Response.json({ success: false, message: 'Muitas tentativas. Aguarde 1 minuto.' }, { status: 429 })
     }
 
-    await ensureDb()
+    // db.ts só permanece importado para ESTE caminho de escrita (D-WS1).
+    const { pool, initDatabase } = await import('@/lib/db')
+    let dbReady = false
+    if (!dbReady) { await initDatabase(); dbReady = true }
+
     const body = await request.json().catch(() => null)
     if (!body) {
       return Response.json({ success: false, message: 'Payload JSON inválido.' }, { status: 400 })
@@ -272,22 +197,16 @@ export async function POST(request: Request) {
       deviceInfo, screenshotBase64, screenshotUrl
     } = body
 
-    // Validação de mensagem (obrigatória, máx 5.000 chars)
     if (!message || typeof message !== 'string' || message.trim().length === 0) {
-      return Response.json({ success: false, message: 'A mensagem não pode estar vazia.' }, { status: 400 })
+      return Response.json({ success: false, message: 'A mensagem não pode ser vazia.' }, { status: 400 })
     }
     if (message.length > 5000) {
       return Response.json({ success: false, message: 'A mensagem excede o limite máximo de 5.000 caracteres.' }, { status: 400 })
     }
 
-    // Validação de categoria contra allowlist
     const cleanCategory = typeof category === 'string' ? category.toLowerCase().trim() : 'sugestao'
     const finalCategory = ALLOWED_CATEGORIES.has(cleanCategory) ? cleanCategory : 'sugestao'
-
-    // Validação de título (máx 200 chars)
     const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 200) : null
-
-    // Sanitização e limitação de metadados
     const cleanUserId = typeof userId === 'string' ? userId.trim().slice(0, 128) : null
     const cleanEmail = typeof userEmail === 'string' ? userEmail.trim().slice(0, 255) : null
     const cleanName = typeof userName === 'string' ? userName.trim().slice(0, 255) : 'Usuário Braga Saúde'
@@ -295,13 +214,11 @@ export async function POST(request: Request) {
     const cleanAppVersion = typeof appVersion === 'string' ? appVersion.trim().slice(0, 20) : '1.2.0'
     const cleanDeviceInfo = typeof deviceInfo === 'string' ? deviceInfo.trim().slice(0, 500) : null
 
-    // Validação de screenshotBase64 (máx 300KB em base64 ~ 400.000 caracteres, apenas jpeg/png/webp)
     let cleanScreenshot: string | null = null
     if (screenshotBase64 && typeof screenshotBase64 === 'string') {
       if (screenshotBase64.length > 400000) {
         return Response.json({ success: false, message: 'A captura de tela excede o limite permitido (máx 300KB).' }, { status: 400 })
       }
-      // Validação estrita de formato de imagem base64 (impede SVG, javascript: ou HTML injetado)
       if (!screenshotBase64.startsWith('data:image/jpeg;base64,') &&
           !screenshotBase64.startsWith('data:image/png;base64,') &&
           !screenshotBase64.startsWith('data:image/webp;base64,')) {
@@ -311,7 +228,8 @@ export async function POST(request: Request) {
     }
 
     const risk = checkCriticalRisk(message, cleanTitle)
-    const id   = `fb-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+    const crypto = await import('crypto')
+    const id = `fb-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
 
     await pool.query(
       `INSERT INTO feedback
@@ -338,13 +256,30 @@ export async function POST(request: Request) {
   }
 }
 
+const CRITICAL_TERMS = [
+  'não abre', 'nao abre', 'zerou', 'travou', 'trava',
+  'perdi meus dados', 'perdi dados', 'emergência', 'emergencia',
+  'socorro', 'parou de funcionar', 'parou', 'erro grave',
+  'tela preta', 'tela branca', 'não funciona', 'nao funciona',
+  'queda', 'desmaiou'
+]
+
+function checkCriticalRisk(message: string, title?: string | null) {
+  const combined = `${title || ''} ${message}`.toLowerCase()
+  for (const term of CRITICAL_TERMS) {
+    if (combined.includes(term)) {
+      return { isHighPriority: true, riskReason: `Contém termo crítico: "${term}"` }
+    }
+  }
+  return { isHighPriority: false, riskReason: null }
+}
+
 /**
- * PATCH /api/feedback — Atualiza status de um feedback (exclusivo para Admin autenticado)
+ * PATCH /api/feedback — Atualiza status (exclusivo Admin autenticado)
+ * D-WS1: agora delega ao gateway, que grava no vocabulário dele.
  */
 export async function PATCH(request: Request) {
   try {
-    await ensureDb()
-    
     const authHeader = request.headers.get('authorization')
     const adminSession = verifyAdminSessionToken(authHeader)
     if (!adminSession.valid) {
@@ -357,23 +292,56 @@ export async function PATCH(request: Request) {
     }
 
     const { id, status } = body
-    const valid = ['novo','investigando','resolvido_v1.2','arquivado','pending','analyzed','resolved','archived']
+    const valid = ['novo', 'investigando', 'resolvido_v1.2', 'arquivado', 'pending', 'analyzed', 'resolved', 'archived']
     if (!valid.includes(status)) {
       return Response.json({ success: false, message: `Status inválido. Use: ${valid.join(', ')}` }, { status: 400 })
     }
 
-    const checkRes = await pool.query(`SELECT id FROM feedback WHERE id = $1`, [id])
-    if (checkRes.rowCount === 0) {
-      return Response.json({ success: false, message: 'Feedback não encontrado.' }, { status: 404 })
+    try {
+      const res = await updateFeedbackStatus(id, status)
+      // O gateway não devolve o registro completo; montamos o mínimo.
+      return Response.json({
+        success: true,
+        message: 'Status atualizado com sucesso!',
+        feedback: { id, status: res.status } as FeedbackRecord,
+      })
+    } catch (gwError: unknown) {
+      const msg = getErrorMessage(gwError)
+      const m = /Gateway (\d{3})/.exec(msg)
+      const code = m ? parseInt(m[1], 10) : 502
+      // 404 do gateway = feedback inexistente; repassa como 404.
+      return Response.json(
+        { success: false, message: msg.slice(0, 180) },
+        { status: code === 404 ? 404 : code }
+      )
     }
-
-    const res = await pool.query(
-      `UPDATE feedback SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-      [status, id]
-    )
-    
-    return Response.json({ success: true, message: 'Status atualizado com sucesso!', feedback: rowToRecord(res.rows[0]) })
   } catch (error: unknown) {
     return Response.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
+  }
+}
+
+/**
+ * POST /api/feedback/reply — Resposta da equipe pelo portal (D-WS1).
+ * O gateway escreve em feedback_replies, a mesma tabela que o app lê.
+ * Rota exposta separada para o painel; o app continua no endpoint do gateway.
+ */
+export async function replyRoute(request: Request) {
+  try {
+    const authHeader = request.headers.get('authorization')
+    const adminSession = verifyAdminSessionToken(authHeader)
+    if (!adminSession.valid) {
+      return Response.json({ success: false, message: 'Acesso não autorizado.' }, { status: 401 })
+    }
+    const body = await request.json().catch(() => null)
+    if (!body || !body.id || !body.body) {
+      return Response.json({ success: false, message: 'ID e corpo são obrigatórios.' }, { status: 400 })
+    }
+    const res = await replyFeedback(body.id, String(body.body), body.author)
+    return Response.json({ success: true, id: res.id, createdAt: res.createdAt })
+  } catch (error: unknown) {
+    const msg = getErrorMessage(error)
+    const m = /Gateway (\d{3})/.exec(msg)
+    const code = m ? parseInt(m[1], 10) : 502
+    return Response.json({ success: false, message: msg.slice(0, 180) }, { status: code })
   }
 }

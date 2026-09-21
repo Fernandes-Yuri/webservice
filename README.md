@@ -2,8 +2,13 @@
 
 > Painel administrativo interno do Braga Saúde. **Serviço sob demanda**: não
 > fica online o tempo todo — o fundador sobe localmente (ou no App Hosting)
-> só para consultar reclamações, sugestões e métricas. Consome o banco
-> PostgreSQL diretamente.
+> só para consultar reclamações, sugestões e métricas.
+>
+> **D-WS1 (21/09/2026):** o portal **não acessa mais o RDS diretamente**.
+> Leituras e operações admin passam pelo **Gateway API** com um token de
+> serviço de escopo reduzido (`SERVICE_TOKEN`). A única excencia temporária
+> é o `POST /api/feedback` (gravação do app), que permanece direta até a
+> migration 014 do gateway (Frente 3) — ver `src/app/api/feedback/route.ts`.
 >
 > Decisão do fundador (20/09/2026): como ainda não há volume de
 > reclamações/sugestões, manter este serviço offline é o custo correto.
@@ -12,8 +17,9 @@
 
 - **Next.js 16** (App Router, `src/app/`, output `standalone` para Docker)
 - **Tailwind CSS** (estilização)
-- **PostgreSQL** direto via `node-postgres` (`src/lib/db.ts`) — NÃO passa pelo
-  gateway
+- **Gateway API** via `src/lib/gateway.ts` (HTTP + `SERVICE_TOKEN`) — leituras
+  e operações admin; o PostgreSQL direto ficou só para a gravação do app
+  (`src/lib/db.ts`) até a migration 014
 - **Cloudflare Turnstile** + **TOTP 2FA** no login do operador
 
 ## 🚀 Quick Start
@@ -31,6 +37,11 @@ Veja `.env.local.example` (desenvolvimento) e `.env.production.example`
 (produção). Obrigatórias:
 
 ```env
+# D-WS1: credencial do portal para o Gateway API (escopo reduzido).
+# Sem ela, leituras admin e métricas falham com 502 — nunca abertas.
+SERVICE_TOKEN=
+GATEWAY_BASE_URL=https://api.bragasaude.online   # override p/ homelab
+
 DATABASE_URL=postgresql://user:password@host:5432/bragasaude?sslmode=require
 ADMIN_SESSION_SECRET=               # >= 32 chars; openssl rand -base64 48
 ADMIN_TOTP_SECRET=                  # 2FA do operador
@@ -55,11 +66,11 @@ webservice/
 │   │   ├── sign-in/                # login com Turnstile + TOTP
 │   │   ├── api/
 │   │   │   ├── auth/               # login-step1, register, session
-│   │   │   ├── feedback/           # POST (app), GET (lista), PATCH, export
-│   │   │   └── admin/              # delete-user-data (LGPD), blocked-ips
+│   │   │   ├── feedback/           # GET/PATCH via gateway; POST direto (Frente 3 pendente), export
+│   │   │   └── admin/              # delete-user-data (LGPD), blocked-ips (GET via gateway)
 │   │   └── layout.tsx / page.tsx
-│   ├── components/                 # FeedbackManager, TurnstileWidget, UI
-│   └── lib/                        # db, adminAuth (HMAC), security, totp…
+│   ├── components/                 # FeedbackManager, MetricsPanel, TurnstileWidget, UI
+│   └── lib/                        # gateway (HTTP+token), db, adminAuth (HMAC), security, totp…
 ├── middleware.ts                   # rate limit + blocklist + matcher
 ├── next.config.ts                  # headers de segurança (CSP, HSTS…)
 ├── Dockerfile                      # multi-stage standalone
@@ -76,10 +87,14 @@ webservice/
   ("socorro", "tela preta", "desmaiou"…).
 - **Exclusão LGPD** (`POST /api/admin/delete-user-data`): cascata
   transacional de todos os dados de saúde de um usuário + log de auditoria.
-- **Bloqueio de IPs**: blocklist persistida no PG + auto-ban por flood,
-  gerida pelo painel (`/api/admin/blocked-ips`).
+- **Bloqueio de IPs**: blocklist lida via gateway (`security_blocked_ips`,
+  a tabela autoritativa do middleware); ban/unban ainda local (D-WS2).
 - **Login endurecido**: Turnstile, TOTP 2FA, sessão HMAC timing-safe,
   rate limit por IP e propagação de logout entre abas (BroadcastChannel).
+- **Aba Métricas (D-WS1)**: usuários ativos, opt-in de notificações,
+  distribuição de streak/nível e features mais usadas — tudo aggregate-only.
+  O gateway suprime buckets com <5 usuários (k-anonimato), então nenhum
+  número desta tela isola um indivíduo. Sem dados de saúde, nomes ou e-mails.
 
 ## 🛡️ Segurança
 

@@ -1,0 +1,203 @@
+/**
+ * Cliente HTTP do Gateway API — substitui o acesso direto ao RDS (D-WS1 / D50).
+ *
+ * O portal Next.js não segura mais credencial de banco. Todas as leituras e
+ * operações administrativas passam por aqui, autenticadas com um token de
+ * serviço de escopo reduzido (SERVICE_TOKEN) que o gateway valida com
+ * compare_digest. O RDS permanece 100% privado na VPC.
+ *
+ * Segurança: SERVICE_TOKEN nunca é logado nem exposto ao cliente do browser.
+ * Ele vive apenas no servidor (Render) e só trafega na chamada server→gateway.
+ */
+
+/** URL base do gateway. Default de produção; override por env para homelab. */
+const GATEWAY_BASE_URL =
+  process.env.GATEWAY_BASE_URL || 'https://api.bragasaude.online'
+
+/** Token de serviço — escopo reduzido, próprio do portal. */
+const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
+
+/** Timeout: o gateway responde rápido; travar o portal não é opção. */
+const FETCH_TIMEOUT_MS = 8000
+
+export interface FeedbackItem {
+  id: string
+  userId: string | null
+  userEmail: string | null
+  userName: string | null
+  category: string
+  title: string | null
+  message: string
+  inputMethod: string | null
+  appVersion: string | null
+  deviceInfo: string | null
+  status: string
+  createdAt: string
+  repliesCount: number
+}
+
+export interface FeedbackListResponse {
+  success: boolean
+  data: FeedbackItem[]
+  pagination: {
+    page: number
+    limit: number
+    total: number
+    totalPages: number
+  }
+}
+
+export interface BlockedIpEntry {
+  ip: string
+  reason: string | null
+  violations: number | null
+  blockedUntil: string | null
+  createdAt: string | null
+}
+
+export interface ActiveUsersMetrics {
+  success: boolean
+  activeUsers: number
+  totalUsers: number
+  days: number
+}
+
+export interface DistributionEntry {
+  faixa: string
+  usuarios: number | null
+}
+
+export interface EngagementMetrics {
+  success: boolean
+  streakDistribution: DistributionEntry[]
+  levelDistribution: DistributionEntry[]
+}
+
+export interface NotificationsMetrics {
+  success: boolean
+  notificationsEnabled: number
+  totalUsers: number
+  optInRate: number
+  actionsByChannel: { channel: string; total: number | null }[]
+}
+
+export interface FeatureUsageMetrics {
+  success: boolean
+  days: number
+  topActions: { action: string; total: number | null }[]
+}
+
+/**
+ * Faz uma chamada autenticada ao gateway. Lança em vez de engolir erro —
+ * quem chama decide como degradar (a maioria das rotas retorna 502/503).
+ */
+async function gatewayFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!SERVICE_TOKEN) {
+    throw new Error(
+      'SERVICE_TOKEN não configurado — o portal não pode chamar o gateway.'
+    )
+  }
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+
+  try {
+    const res = await fetch(`${GATEWAY_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${SERVICE_TOKEN}`,
+        'Content-Type': 'application/json',
+        ...(init?.headers || {}),
+      },
+      signal: controller.signal,
+    })
+
+    if (!res.ok) {
+      // Não loga o token; o path e o status já bastam para diagnosticar.
+      const body = await res.text().catch(() => '')
+      throw new Error(
+        `Gateway ${res.status} em ${path}: ${body.slice(0, 200)}`
+      )
+    }
+    return (await res.json()) as T
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+// ---- Feedback ----------------------------------------------------------
+
+export async function listFeedback(params: {
+  page?: number
+  limit?: number
+  category?: string
+  status?: string
+  search?: string
+}): Promise<FeedbackListResponse> {
+  const q = new URLSearchParams()
+  if (params.page) q.set('page', String(params.page))
+  if (params.limit) q.set('limit', String(params.limit))
+  if (params.category && params.category !== 'all')
+    q.set('category', params.category)
+  if (params.status && params.status !== 'all') q.set('status', params.status)
+  if (params.search) q.set('search', params.search)
+  const query = q.toString()
+  return gatewayFetch<FeedbackListResponse>(
+    `/api/admin/feedback${query ? `?${query}` : ''}`
+  )
+}
+
+export async function updateFeedbackStatus(
+  feedbackId: string,
+  status: string
+): Promise<{ success: boolean; status: string }> {
+  return gatewayFetch(`/api/admin/feedback/${feedbackId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+}
+
+export async function replyFeedback(
+  feedbackId: string,
+  body: string,
+  author?: string
+): Promise<{ success: boolean; id: string; createdAt: string }> {
+  return gatewayFetch(`/api/admin/feedback/${feedbackId}/reply`, {
+    method: 'POST',
+    body: JSON.stringify({ body, author }),
+  })
+}
+
+// ---- IPs bloqueados ----------------------------------------------------
+
+export async function listBlockedIps(
+  limit = 200
+): Promise<{ success: boolean; data: BlockedIpEntry[] }> {
+  return gatewayFetch(`/api/admin/blocked-ips?limit=${limit}`)
+}
+
+// ---- Métricas (aggregate-only, k-anonimato no gateway) -----------------
+
+export async function getActiveUsersMetrics(
+  days = 7
+): Promise<ActiveUsersMetrics> {
+  return gatewayFetch<ActiveUsersMetrics>(
+    `/api/admin/metrics/active-users?days=${days}`
+  )
+}
+
+export async function getEngagementMetrics(): Promise<EngagementMetrics> {
+  return gatewayFetch<EngagementMetrics>('/api/admin/metrics/engagement')
+}
+
+export async function getNotificationsMetrics(): Promise<NotificationsMetrics> {
+  return gatewayFetch<NotificationsMetrics>('/api/admin/metrics/notifications')
+}
+
+export async function getFeatureUsageMetrics(
+  days = 30
+): Promise<FeatureUsageMetrics> {
+  return gatewayFetch<FeatureUsageMetrics>(
+    `/api/admin/metrics/feature-usage?days=${days}`
+  )
+}
