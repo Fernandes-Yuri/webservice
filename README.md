@@ -20,7 +20,9 @@
 - **Gateway API** via `src/lib/gateway.ts` (HTTP + `SERVICE_TOKEN`) — leituras
   e operações admin; o PostgreSQL direto ficou só para a gravação do app
   (`src/lib/db.ts`) até a migration 014
-- **Cloudflare Turnstile** + **TOTP 2FA** no login do operador
+- **Cloudflare Turnstile** no login + **TOTP 2FA por conta** (D-WS4): o TOTP
+  mestre do env autoriza cadastros; cada operador ativa o 2FA da própria
+  conta (QR) e o login passa a dois passos, com códigos de recuperação
 
 ## 🚀 Quick Start
 
@@ -44,8 +46,10 @@ GATEWAY_BASE_URL=https://api.bragasaude.online   # override p/ homelab
 
 DATABASE_URL=postgresql://user:password@host:5432/bragasaude?sslmode=require
 ADMIN_SESSION_SECRET=               # >= 32 chars; openssl rand -base64 48
-ADMIN_TOTP_SECRET=                  # 2FA do operador
-ADMIN_EMAIL=                        # seed do primeiro superadmin
+# TOTP mestre: autoriza o CADASTRO de admins (register). O 2FA do login
+# (por conta) fica no DB, nao aqui — veja "Login em dois passos".
+ADMIN_TOTP_SECRET=
+ADMIN_EMAIL=                        # opcional: so o fallback superadmin do .env
 ADMIN_PASSWORD=
 # Turnstile: OU as duas preenchidas, OU as duas vazias (desliga).
 NEXT_PUBLIC_TURNSTILE_SITE_KEY=
@@ -65,7 +69,7 @@ webservice/
 │   │   ├── (protected)/dashboard/  # painel (gate client + middleware)
 │   │   ├── sign-in/                # login com Turnstile + TOTP
 │   │   ├── api/
-│   │   │   ├── auth/               # login-step1, register, session
+│   │   │   ├── auth/               # login-step1/step2 (2FA), register, session, totp/* (enroll/confirm/disable/status)
 │   │   │   ├── feedback/           # GET/PATCH via gateway; POST direto (Frente 3 pendente), export
 │   │   │   └── admin/              # delete-user-data (LGPD), blocked-ips (GET via gateway)
 │   │   └── layout.tsx / page.tsx
@@ -89,8 +93,12 @@ webservice/
   transacional de todos os dados de saúde de um usuário + log de auditoria.
 - **Bloqueio de IPs**: blocklist lida via gateway (`security_blocked_ips`,
   a tabela autoritativa do middleware); ban/unban ainda local (D-WS2).
-- **Login endurecido**: Turnstile, TOTP 2FA, sessão HMAC timing-safe,
-  rate limit por IP e propagação de logout entre abas (BroadcastChannel).
+- **Login em dois passos (D-WS4)**: cada operador ativa o 2FA da própria
+  conta na aba Segurança (QR no Google Authenticator). O login então exige
+  senha + TOTP, ou um código de recuperação de uso único. O TOTP mestre do
+  env segue valendo apenas para autorizar novos cadastros.
+- **Login endurecido**: Turnstile, sessão HMAC timing-safe, rate limit por
+  IP e propagação de logout entre abas (BroadcastChannel).
 - **Aba Métricas (D-WS1)**: usuários ativos, opt-in de notificações,
   distribuição de streak/nível e features mais usadas — tudo aggregate-only.
   O gateway suprime buckets com <5 usuários (k-anonimato), então nenhum
