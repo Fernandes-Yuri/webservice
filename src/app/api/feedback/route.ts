@@ -104,41 +104,20 @@ export async function GET(request: Request) {
 
     const res = await listFeedback({ page, limit, category, status, search })
 
-    // KPIs gerais: o gateway só devolve a página; para stats agregados
-    // puxamos a contagem total da paginação. Surto/24h virá das métricas.
-    const total = res.pagination.total
-    const stats = {
-      total,
-      suggestions: 0,
-      bugs: 0,
-      steps: 0,
-      exams: 0,
-      highPriority: 0,
-      pending: 0,
-      investigating: 0,
-      resolved: 0,
-    }
-    for (const i of res.data) {
-      if (['sugestao', 'suggestion'].includes(i.category)) stats.suggestions++
-      if (i.category === 'bug') stats.bugs++
-      if (i.category === 'passos') stats.steps++
-      if (i.category === 'exames') stats.exams++
-      if (['novo', 'pending'].includes(i.status)) stats.pending++
-      if (['investigando', 'analyzed'].includes(i.status)) stats.investigating++
-      if (['resolvido_v1.2', 'resolved'].includes(i.status)) stats.resolved++
-    }
-
+    // Os KPIs já vêm agregados do gateway (COUNT(*) FILTER sobre a mesma
+    // base filtrada). Calcular aqui seria duplicar a lógica — e contaria
+    // só a página atual, subestimando os totais do painel.
     return Response.json({
       success: true,
       data: res.data.map(itemToRecord),
       pagination: {
         page: res.pagination.page,
         limit: res.pagination.limit,
-        total,
+        total: res.pagination.total,
         totalPages: res.pagination.totalPages,
       },
       outbreakAlert: null,
-      stats,
+      stats: res.stats ?? null,
     })
   } catch (error: unknown) {
     // Gateway fora do ar ou token ruim: 502, não 500 — é problema upstream.

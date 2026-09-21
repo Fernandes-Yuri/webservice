@@ -45,6 +45,18 @@ export interface FeedbackListResponse {
     total: number
     totalPages: number
   }
+  /** KPIs agregados calculados no gateway sobre a mesma base filtrada. */
+  stats?: {
+    total: number
+    pending: number
+    highPriority: number
+    suggestions: number
+    bugs: number
+    steps: number
+    exams: number
+    investigating: number
+    resolved: number
+  } | null
 }
 
 export interface BlockedIpEntry {
