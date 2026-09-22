@@ -2,8 +2,32 @@
 
 import { useState, useRef, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { LogIn, UserPlus, ShieldCheck, KeyRound, Clock, Activity, Lock, Mail, User } from 'lucide-react'
+import { LogIn, UserPlus, ShieldCheck, KeyRound, Clock, Lock, Mail, User } from 'lucide-react'
 import TurnstileWidget from '@/components/TurnstileWidget'
+
+function BragaLogo() {
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      role="img"
+      aria-label="Braga Saúde"
+      className="h-[76px] w-[76px] drop-shadow-[0_12px_24px_rgba(0,74,58,0.24)]"
+    >
+      <path
+        fill="#00A884"
+        d="M20 5Q5 5 5 20v60q0 15 15 15h60q15 0 15-15V20Q95 5 80 5Z"
+      />
+      <path
+        d="M14 50h16l7-20 9 40 7-32 6 19 6-7h21"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
 
 function InactivityBanner() {
   const searchParams = useSearchParams()
@@ -190,9 +214,9 @@ export default function SignInPage() {
       {/* Painel esquerdo — identidade esmeralda */}
       <div className="hidden lg:flex lg:w-1/2 flex-col items-center justify-center p-12"
         style={{ background: 'linear-gradient(145deg, #00A884 0%, #007a60 100%)' }}>
-        {/* Logo ECG */}
-        <div className="bg-white/15 p-5 rounded-3xl mb-6 shadow-inner">
-          <Activity size={52} className="text-white" />
+        {/* Símbolo oficial Braga Saúde */}
+        <div className="mb-6 rounded-[28px] border border-white/70 bg-white p-3 shadow-[0_18px_50px_rgba(0,74,58,0.22)]">
+          <BragaLogo />
         </div>
         <h1 className="text-4xl font-bold text-white tracking-tight">BragaSaúde</h1>
         <p className="text-white/90 text-lg mt-2 font-medium">Painel Administrativo</p>
