@@ -238,6 +238,43 @@ export async function adminLogin(
   }
 }
 
+export interface AdminRegisterResult {
+  id: string
+  email: string
+  name: string
+  role: string
+}
+
+/**
+ * Cadastra um admin novo no gateway (doc 12).
+ *
+ * O gateway valida o código TOTP MASTER (ADMIN_TOTP_MASTER — sem ele,
+ * qualquer um com SERVICE_TOKEN criaria contas), gera o hash bcrypt e
+ * grava no RDS. Retorna null em qualquer falha (fail-closed).
+ */
+export async function adminRegister(
+  name: string,
+  email: string,
+  password: string,
+  masterTotpCode: string
+): Promise<AdminRegisterResult | null> {
+  try {
+    const res = await gatewayFetch<{ success: boolean; user: AdminRegisterResult }>(
+      '/api/admin/register',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name, email, password, master_totp_code: masterTotpCode
+        }),
+      }
+    )
+    if (!res?.success || !res.user) return null
+    return res.user
+  } catch {
+    return null
+  }
+}
+
 // ---- Métricas (aggregate-only, k-anonimato no gateway) -----------------
 
 export async function getActiveUsersMetrics(

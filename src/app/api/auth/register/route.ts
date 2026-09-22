@@ -1,14 +1,12 @@
 import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
-import { pool, initDatabase } from '@/lib/db'
 import { verifyTOTP } from '@/lib/totp'
 import { generateAdminSessionToken } from '@/lib/adminAuth'
-import bcrypt from 'bcryptjs'
-import crypto from 'crypto'
 
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isIpBlocked, recordHit } from '@/lib/security'
 import { verifyTurnstile, turnstileFail } from '@/lib/turnstile'
+import { adminRegister } from '@/lib/gateway'
 
 export async function POST(request: Request) {
   try {
@@ -58,63 +56,31 @@ export async function POST(request: Request) {
       return NextResponse.json(turnstileFail(), { status: 403 })
     }
 
-    // 2. Validação do código TOTP Master (Google Authenticator)
-    const adminTotpSecret = process.env.ADMIN_TOTP_SECRET
-    if (!adminTotpSecret) {
-      return NextResponse.json({
-        success: false,
-        message: 'Variável ADMIN_TOTP_SECRET não configurada no servidor.'
-      }, { status: 500 })
-    }
-
-    const isTotpValid = verifyTOTP(cleanTotp, adminTotpSecret)
-    if (!isTotpValid) {
-      return NextResponse.json({
-        success: false,
-        message: 'Código de autorização do Google Authenticator inválido ou expirado. Verifique o horário do celular.'
-      }, { status: 401 })
-    }
-
-    // 3. Inicialização e verificação de duplicidade no PostgreSQL
-    await initDatabase()
-    const cleanEmail = email.trim().toLowerCase()
-    const cleanName = name.trim()
-
-    const existingRes = await pool.query(
-      'SELECT id FROM admin_users WHERE email = $1 LIMIT 1',
-      [cleanEmail]
+    // O cadastro acontece no gateway (doc 12): ele valida o TOTP MASTER
+    // (ADMIN_TOTP_SECRET), gera o hash bcrypt e grava no RDS. O portal nao
+    // chega no RDS (privado, fora da VPC) — antes isso dava 500.
+    const created = await adminRegister(
+      String(name).trim(),
+      String(email).trim().toLowerCase(),
+      String(password),
+      cleanTotp
     )
 
-    if (existingRes.rowCount && existingRes.rowCount > 0) {
+    if (!created) {
       return NextResponse.json({
         success: false,
-        message: 'Já existe um usuário cadastrado com este e-mail.'
-      }, { status: 409 })
+        message: 'Não foi possível criar a conta. Verifique o código de autorização e tente novamente.'
+      }, { status: 400 })
     }
 
-    // 4. Hash seguro da senha com bcrypt (custo 12)
-    const passwordHash = await bcrypt.hash(password, 12)
-    const userId = `usr_${crypto.randomUUID()}`
-
-    await pool.query(
-      `INSERT INTO admin_users (id, email, password_hash, name, role, created_at, last_login_at)
-       VALUES ($1, $2, $3, $4, 'admin', NOW(), NOW())`,
-      [userId, cleanEmail, passwordHash, cleanName]
-    )
-
-    // 5. Emissão do token de sessão administrativa
-    const token = generateAdminSessionToken(cleanEmail, 'admin')
+    // Emissão do token de sessão administrativa (a secret fica no portal)
+    const token = generateAdminSessionToken(created.email, 'admin')
 
     return NextResponse.json({
       success: true,
       message: 'Conta criada com sucesso! Acesso concedido.',
       token,
-      user: {
-        id: userId,
-        name: cleanName,
-        email: cleanEmail,
-        role: 'admin'
-      }
+      user: created
     }, { status: 201 })
   } catch (error: unknown) {
     return NextResponse.json({
