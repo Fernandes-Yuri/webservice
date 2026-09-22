@@ -41,7 +41,7 @@ export default function ProtectedLayout({
   }
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="flex min-h-screen bg-[#F5F8F7]">
       {/* Rastreamento global de inatividade e auto-logout (10 min) */}
       <InactivityTracker />
 
@@ -65,18 +65,21 @@ export default function ProtectedLayout({
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Mobile top bar with hamburger */}
-        <header className="lg:hidden flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-200 sticky top-0 z-10">
+        <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-lg text-gray-600 hover:bg-gray-100 transition"
+            className="grid h-11 w-11 place-items-center rounded-xl text-slate-600 transition hover:bg-slate-100"
             aria-label="Abrir menu"
           >
             <Menu size={22} />
           </button>
-          <span className="text-sm font-semibold text-gray-800">BragaSaúde — Painel Administrativo</span>
+          <div>
+            <span className="block text-sm font-bold text-slate-900">BragaSaúde</span>
+            <span className="block text-[11px] text-slate-500">Central de operações</span>
+          </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-5 lg:p-7 xl:p-8">
           {children}
         </main>
       </div>

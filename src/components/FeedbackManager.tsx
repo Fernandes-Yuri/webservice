@@ -489,11 +489,11 @@ export default function FeedbackManager() {
               className="text-xs border border-gray-300 rounded-lg px-2.5 py-2 bg-white focus:ring-2 focus:ring-[#DC2626] focus:outline-none"
             >
               <option value="all">Todas Categorias</option>
-              <option value="sugestao">💡 Ideias / Sugestões</option>
-              <option value="passos">⏱️ Passos / Sensores</option>
-              <option value="exames">🩺 Exames / Laudos</option>
-              <option value="bug">🐛 Problemas / Bugs</option>
-              <option value="outro">💬 Outros</option>
+              <option value="sugestao">Ideias e sugestões</option>
+              <option value="passos">Passos e sensores</option>
+              <option value="exames">Exames e laudos</option>
+              <option value="bug">Problemas e bugs</option>
+              <option value="outro">Outros</option>
             </select>
 
             <select
@@ -502,10 +502,10 @@ export default function FeedbackManager() {
               className="text-xs border border-gray-300 rounded-lg px-2.5 py-2 bg-white focus:ring-2 focus:ring-[#DC2626] focus:outline-none"
             >
               <option value="all">Todos Status</option>
-              <option value="novo">🆕 Novo</option>
-              <option value="investigando">🔍 Em Investigação</option>
-              <option value="resolvido_v1.2">✅ Corrigido na v1.2</option>
-              <option value="arquivado">📁 Arquivado</option>
+              <option value="novo">Novo</option>
+              <option value="investigando">Em investigação</option>
+              <option value="resolvido_v1.2">Corrigido na v1.2</option>
+              <option value="arquivado">Arquivado</option>
             </select>
 
             <select
@@ -514,7 +514,7 @@ export default function FeedbackManager() {
               className="text-xs border border-gray-300 rounded-lg px-2.5 py-2 bg-white focus:ring-2 focus:ring-[#DC2626] focus:outline-none"
             >
               <option value="all">Todas Prioridades</option>
-              <option value="high">🔴 Alta Prioridade (Risco)</option>
+              <option value="high">Alta prioridade (risco)</option>
             </select>
 
             <button
@@ -805,10 +805,10 @@ export default function FeedbackManager() {
                   onChange={(e) => handleStatusChange(selectedItem.id, e.target.value)}
                   className="text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white font-medium focus:ring-2 focus:ring-[#DC2626]"
                 >
-                  <option value="novo">🆕 Novo</option>
-                  <option value="investigando">🔍 Em Investigação</option>
-                  <option value="resolvido_v1.2">✅ Corrigido na v1.2</option>
-                  <option value="arquivado">📁 Arquivar</option>
+                  <option value="novo">Novo</option>
+                  <option value="investigando">Em investigação</option>
+                  <option value="resolvido_v1.2">Corrigido na v1.2</option>
+                  <option value="arquivado">Arquivar</option>
                 </select>
               </div>
 

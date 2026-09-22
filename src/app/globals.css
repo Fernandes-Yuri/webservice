@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background:        #f0faf8;
-  --foreground:        #0f1a17;
+  --background:        #f5f8f7;
+  --foreground:        #14211d;
 
   /* Nova paleta esmeralda Braga Saúde */
   --brand-emerald:     #00A884;
@@ -16,7 +16,12 @@
 
   /* Utilitários */
   --medical-green:     #10b981;
-  --medical-gray:      #6b7280;
+  --medical-gray:      #64748b;
+  --surface:           #ffffff;
+  --surface-muted:     #f8faf9;
+  --border-soft:       #e3ebe8;
+  --text-muted:        #64748b;
+  --shadow-soft:       0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px rgba(15, 60, 48, 0.04);
 }
 
 @theme inline {
@@ -33,21 +38,240 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a1612;
-    --foreground:  #e8f5f1;
-    --brand-emerald:     #00C99E;
-    --brand-emerald-soft:#0d2922;
-    --medical-green:     #34d399;
-    --medical-gray:      #9ca3af;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, sans-serif;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  outline-color: var(--brand-emerald);
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  color: #063f32;
+  background: #b2f0e0;
+}
+
+.surface-card {
+  min-width: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 20px;
+  box-shadow: var(--shadow-soft);
+}
+
+.analytics-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.period-switcher {
+  display: inline-flex;
+  min-height: 44px;
+  padding: 4px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.period-switcher button {
+  min-width: 68px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 650;
+  transition: 160ms ease;
+}
+
+.period-switcher button:hover { color: #0f172a; background: #f8fafc; }
+.period-switcher button.is-active { color: #006b54; background: #e6faf5; box-shadow: inset 0 0 0 1px #c5eee3; }
+
+.secondary-button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 650;
+  transition: 160ms ease;
+}
+
+.secondary-button:hover:not(:disabled) { border-color: #b8d8cf; background: #fbfefd; color: #006b54; }
+.secondary-button:disabled { cursor: not-allowed; opacity: 0.65; }
+
+.metric-card {
+  display: flex;
+  min-width: 0;
+  gap: 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 17px;
+  box-shadow: var(--shadow-soft);
+}
+
+.metric-icon,
+.chart-title-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
+.metric-icon-emerald { color: #007a60; background: #e6faf5; }
+.metric-icon-blue { color: #2563eb; background: #eff6ff; }
+.metric-icon-amber { color: #b45309; background: #fffbeb; }
+.metric-icon-violet { color: #7c3aed; background: #f5f3ff; }
+.chart-title-icon { width: 36px; height: 36px; color: #007a60; background: #effaf7; }
+
+.metric-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #ccece4;
+  border-radius: 999px;
+  background: #effaf7;
+  padding: 3px 7px;
+  color: #007a60;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.time-series-placeholder {
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  min-height: 264px;
+}
+
+.chart-y-labels {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2px 8px 25px 0;
+  color: #94a3b8;
+  font-size: 10px;
+  text-align: right;
+}
+
+.chart-grid-area {
+  position: relative;
+  min-width: 0;
+  border-left: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  background-image: linear-gradient(to bottom, #e9efed 1px, transparent 1px);
+  background-size: 100% 25%;
+}
+
+.empty-chart-message {
+  position: absolute;
+  inset: 0 16px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+}
+
+.empty-chart-message strong { color: #475569; font-size: 13px; }
+.empty-chart-message span { max-width: 340px; margin-top: 4px; color: #94a3b8; font-size: 11px; }
+.empty-chart-icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 10px; border: 1px solid #dce7e3; border-radius: 13px; background: #fff; color: #00a884; box-shadow: var(--shadow-soft); }
+
+.chart-x-labels {
+  position: absolute;
+  right: 0;
+  bottom: -24px;
+  left: 0;
+  display: flex;
+  justify-content: space-between;
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.radial-metric,
+.donut-chart {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 154px;
+  height: 154px;
+  margin-inline: auto;
+  border-radius: 50%;
+  background: conic-gradient(#00a884 var(--metric-value), #e8efed 0);
+  box-shadow: inset 0 0 0 1px rgba(0, 168, 132, 0.08);
+}
+
+.donut-chart { width: 160px; height: 160px; }
+.radial-metric::after,
+.donut-chart::after { content: ''; position: absolute; inset: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #edf2f0; }
+.radial-metric > div,
+.donut-chart > div { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; }
+.radial-metric strong,
+.donut-chart strong { color: #0f172a; font-size: 25px; line-height: 1; letter-spacing: -0.04em; }
+.radial-metric span,
+.donut-chart span { margin-top: 6px; color: #64748b; font-size: 11px; font-weight: 600; }
+
+.column-chart {
+  display: flex;
+  min-height: 236px;
+  align-items: stretch;
+  gap: 10px;
+  padding-top: 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background-image: linear-gradient(to bottom, #eef2f1 1px, transparent 1px);
+  background-size: 100% 25%;
+}
+
+.column-chart-item { display: grid; flex: 1 1 0; min-width: 0; grid-template-rows: 20px 1fr 36px; justify-items: center; }
+.column-value { color: #475569; font-size: 10px; font-weight: 700; }
+.column-track { display: flex; width: min(44px, 68%); align-items: end; }
+.column-fill { width: 100%; min-height: 8px; border-radius: 7px 7px 2px 2px; opacity: 0.9; transition: height 500ms ease; }
+.column-label { width: 100%; overflow: hidden; padding-top: 8px; color: #64748b; font-size: 10px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+
+.data-boundary-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid #caeae2;
+  border-radius: 15px;
+  background: #effaf7;
+  padding: 15px 17px;
+  color: #006b54;
+}
+
+.data-boundary-note svg { flex: 0 0 auto; margin-top: 1px; }
+.data-boundary-note strong { display: block; font-size: 12px; }
+.data-boundary-note span { display: block; margin-top: 2px; color: #397669; font-size: 12px; line-height: 1.55; }
+
+@media (max-width: 639px) {
+  .analytics-toolbar { flex-direction: column; }
+  .analytics-toolbar > div:last-child { width: 100%; }
+  .period-switcher { width: 100%; }
+  .period-switcher button { flex: 1; min-width: 0; }
+  .surface-card { padding: 16px; border-radius: 15px; }
+  .time-series-placeholder { min-height: 230px; }
 }
 
 /* Animação de pulso ECG no spinner de loading */

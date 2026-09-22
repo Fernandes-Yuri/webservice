@@ -1,8 +1,9 @@
 # Braga Saúde — Webservice (Portal de Operações)
 
-> Painel administrativo interno do Braga Saúde. **Serviço sob demanda**: não
-> fica online o tempo todo — o fundador sobe localmente (ou no App Hosting)
-> só para consultar reclamações, sugestões e métricas.
+> Painel administrativo interno do Braga Saúde. **Deploy no Render**
+> (`https://webservice-2djg.onrender.com` / `admin.bragasaude.online`), a partir do
+> `master` no GitHub. *(22/09/2026: migrou de "local e sob demanda" — antes o fundador
+> subia localmente só para consultar reclamações, sugestões e métricas.)*
 >
 > **D-WS1 (21/09/2026):** o portal **não acessa mais o RDS diretamente**.
 > Leituras e operações admin passam pelo **Gateway API** com um token de

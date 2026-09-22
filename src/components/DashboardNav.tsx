@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LogOut, MessageSquareHeart, type LucideIcon } from 'lucide-react'
+import { BarChart3, LogOut, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 
 export default function DashboardNav({ onClose }: { onClose?: () => void }) {
@@ -42,18 +42,17 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
   }
 
   const navItems: Array<{ href: string; label: string; icon: LucideIcon }> = [
-    { href: '/dashboard', label: 'Feedbacks & Sugestões', icon: MessageSquareHeart },
+    { href: '/dashboard', label: 'Visão geral', icon: BarChart3 },
   ]
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(href)
 
   return (
-    <aside className="w-64 flex flex-col min-h-screen text-white"
-      style={{ background: 'linear-gradient(180deg, #00A884 0%, #007a60 100%)' }}>
+    <aside className="flex min-h-screen w-64 flex-col border-r border-slate-200 bg-white text-slate-900">
 
       {/* Logo */}
-      <div className="flex items-center gap-3 px-5 py-6 border-b border-white/10">
-        <div className="flex items-center justify-center w-10 h-10 rounded-2xl bg-white/15 flex-shrink-0">
+      <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-6">
+        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl bg-[#00A884] shadow-[0_8px_20px_rgba(0,168,132,0.2)]">
           {/* Ícone ECG inline SVG */}
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2"
             strokeLinecap="round" strokeLinejoin="round">
@@ -61,21 +60,21 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
           </svg>
         </div>
         <div className="flex-1 min-w-0">
-          <h1 className="text-base font-bold text-white leading-tight">BragaSaúde</h1>
-          <p className="text-[10px] text-white/60 leading-tight">Painel Administrativo</p>
+          <h1 className="text-base font-bold leading-tight text-slate-950">BragaSaúde</h1>
+          <p className="text-[11px] leading-tight text-slate-500">Central de operações</p>
         </div>
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 px-3 py-5 space-y-1">
-        <p className="px-3 mb-3 text-[10px] font-semibold uppercase tracking-widest text-white/40">Menu</p>
+      <nav className="flex-1 space-y-1 px-3 py-5">
+        <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">Navegação</p>
         {navItems.map(({ href, label, icon: Icon }) => (
           <Link
             key={href} href={href} onClick={onClose}
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+            className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all ${
               isActive(href)
-                ? 'bg-white/20 text-white shadow-sm'
-                : 'text-white/70 hover:bg-white/10 hover:text-white'
+                ? 'bg-emerald-50 text-emerald-800 shadow-[inset_3px_0_0_#00A884]'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
             }`}
           >
             <Icon size={18} />
@@ -85,26 +84,26 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
       </nav>
 
       {/* User Footer */}
-      <div className="px-3 pb-5 border-t border-white/10 pt-4 space-y-1">
+      <div className="space-y-1 border-t border-slate-100 px-3 pb-5 pt-4">
         {user?.email && (
           <div className="px-3 py-2 mb-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-sm font-bold text-white flex-shrink-0">
+              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-800">
                 {user.email[0].toUpperCase()}
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-medium text-white truncate">{user.email}</p>
-                <p className="text-[10px] text-white/50">Super Admin</p>
+                <p className="truncate text-xs font-semibold text-slate-800">{user.email}</p>
+                <p className="text-[10px] text-slate-400">Administrador</p>
               </div>
             </div>
           </div>
         )}
         <button
           onClick={handleSignOut}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-white/70 hover:bg-white/10 hover:text-white transition-all"
+          className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-500 transition-all hover:bg-red-50 hover:text-red-700"
         >
           <LogOut size={18} />
-          Sair da Conta
+          Sair da conta
         </button>
       </div>
     </aside>
