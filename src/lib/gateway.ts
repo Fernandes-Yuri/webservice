@@ -188,6 +188,43 @@ export async function listBlockedIps(
   return gatewayFetch(`/api/admin/blocked-ips?limit=${limit}`)
 }
 
+// ---- Autenticação (proxy de login) -------------------------------------
+
+/**
+ * Verifica credenciais de admin no gateway (doc 12).
+ *
+ * O portal não consegue chegar no RDS (privado, fora da VPC no Render).
+ * O gateway, na EC2, consulta admin_users e devolve apenas o veredito.
+ * O token de sessão (HMAC/ADMIN_SESSION_SECRET) é cunhado aqui no portal
+ * — a secret nunca cruza a rede e o gateway nunca aprende um token.
+ *
+ * Retorna null quando as credenciais são inválidas (fail-closed) ou o
+ * serviço indisponível; quem chama decide o HTTP code.
+ */
+export interface AdminLoginResult {
+  id: string
+  email: string
+  role: string
+  totp_enabled: boolean
+}
+
+export async function adminLogin(
+  email: string,
+  password: string
+): Promise<AdminLoginResult | null> {
+  try {
+    const res = await gatewayFetch<{ success: boolean; user: AdminLoginResult }>(
+      '/api/admin/login',
+      { method: 'POST', body: JSON.stringify({ email, password }) }
+    )
+    if (!res?.success || !res.user) return null
+    return res.user
+  } catch {
+    // Erro de rede/gateway → fail-closed: não autentica por defeito.
+    return null
+  }
+}
+
 // ---- Métricas (aggregate-only, k-anonimato no gateway) -----------------
 
 export async function getActiveUsersMetrics(

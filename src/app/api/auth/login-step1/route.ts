@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
-import { pool, initDatabase } from '@/lib/db'
 import { generateAdminSessionToken } from '@/lib/adminAuth'
 import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
@@ -8,6 +7,7 @@ import bcrypt from 'bcryptjs'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isIpBlocked, recordHit } from '@/lib/security'
 import { verifyTurnstile, turnstileFail } from '@/lib/turnstile'
+import { adminLogin } from '@/lib/gateway'
 
 export async function POST(request: Request) {
   try {
@@ -48,30 +48,19 @@ export async function POST(request: Request) {
     const inputEmail = String(email).toLowerCase().trim()
     const inputPassword = String(password).trim()
 
-    await initDatabase()
+    // O portal roda no Render, fora da VPC — nao chega no RDS privado.
+    // As credenciais sao verificadas pelo gateway (EC2) e o veredito
+    // volta aqui. O token de sessao (HMAC/ADMIN_SESSION_SECRET) e cunhado
+    // so neste servidor (doc 12). Fallback do .env mantido para o
+    // superadmin de emergencia.
+    const adminUser = await adminLogin(inputEmail, inputPassword)
 
-    // 1. Tenta autenticar na base de usuários cadastrados (admin_users)
-    const dbUserRes = await pool.query(
-      'SELECT id, email, password_hash, name, role, totp_enabled FROM admin_users WHERE email = $1 LIMIT 1',
-      [inputEmail]
-    )
-
-    if (dbUserRes.rowCount && dbUserRes.rowCount > 0) {
-      const user = dbUserRes.rows[0]
-      const isPasswordValid = await bcrypt.compare(inputPassword, user.password_hash)
-
-      if (!isPasswordValid) {
-        return NextResponse.json({
-          success: false,
-          message: 'Credenciais inválidas. Verifique seu e-mail e sua senha.'
-        }, { status: 401 })
-      }
-
+    if (adminUser) {
       // D-WS4: se a conta tem 2FA ativo, a senha so nao basta. O segundo
       // passo (TOTP da conta ou codigo de recuperacao de uso unico) e
       // validado em /api/auth/login-step2. Aqui nao emitimos token de
       // sessao — nenhum acesso e concedido so com a senha.
-      if (user.totp_enabled) {
+      if (adminUser.totp_enabled) {
         return NextResponse.json({
           success: true,
           requiresTotp: true,
@@ -79,24 +68,17 @@ export async function POST(request: Request) {
         })
       }
 
-      // Atualiza data do último login
-      await pool.query(
-        'UPDATE admin_users SET last_login_at = NOW() WHERE id = $1',
-        [user.id]
-      ).catch(() => {})
-
       // Emite o token de sessão autenticado
-      const token = generateAdminSessionToken(user.email, user.role || 'admin')
+      const token = generateAdminSessionToken(adminUser.email, adminUser.role as 'superadmin' | 'admin')
 
       return NextResponse.json({
         success: true,
         message: 'Login realizado com sucesso!',
         token,
         user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role
+          id: adminUser.id,
+          email: adminUser.email,
+          role: adminUser.role
         }
       })
     }
