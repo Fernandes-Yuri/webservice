@@ -17,6 +17,14 @@ const GATEWAY_BASE_URL =
 /** Token de serviço — escopo reduzido, próprio do portal. */
 const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
 
+/**
+ * Segredo que isenta a chamada do portal da regra geo da Cloudflare
+ * (doc 09). O portal roda no Render (fora do BR); sem isto, o WAF
+ * bloqueia a chamada de servico e todo login falha com 401 enganoso.
+ * Deve ser o MESMO valor configurado na regra do WAF e no .env do Render.
+ */
+const INTERNAL_BYPASS_TOKEN = process.env.INTERNAL_BYPASS_TOKEN || ''
+
 /** Timeout: o gateway responde rápido; travar o portal não é opção. */
 const FETCH_TIMEOUT_MS = 8000
 
@@ -119,6 +127,11 @@ async function gatewayFetch<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         Authorization: `Bearer ${SERVICE_TOKEN}`,
         'Content-Type': 'application/json',
+        // Isenta esta chamada da regra geo da Cloudflare (doc 09). O portal
+        // roda fora do BR; sem isto, o WAF bloqueia a chamada de servico e
+        // o login falha com 401 enganoso. O valor e um segredo compartilhado
+        // — um atacante externo nao o possui, entao nao pode forjar a isencao.
+        'X-Internal-Bypass': INTERNAL_BYPASS_TOKEN,
         ...(init?.headers || {}),
       },
       signal: controller.signal,
