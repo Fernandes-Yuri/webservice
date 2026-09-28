@@ -193,6 +193,34 @@ export async function replyFeedback(
   })
 }
 
+// ---- Feedback (app mobile / PWA) -----------------------------------
+
+export interface CreateFeedbackPayload {
+  userId: string | null
+  userEmail: string | null
+  userName: string | null
+  category: string
+  title: string | null
+  message: string
+  inputMethod?: string
+  appVersion?: string
+  deviceInfo?: string | null
+  screenshotBase64?: string | null
+  screenshotUrl?: string | null
+  isHighPriority?: boolean
+  riskReason?: string | null
+}
+
+/** POST /api/sync/feedback — cria feedback no gateway (D-WS1/T-13). */
+export async function createFeedback(
+  payload: CreateFeedbackPayload
+): Promise<{ success: boolean; id: string }> {
+  return gatewayFetch<{ success: boolean; id: string }>(
+    '/api/sync/feedback',
+    { method: 'POST', body: JSON.stringify(payload) }
+  )
+}
+
 // ---- IPs bloqueados ----------------------------------------------------
 
 export async function listBlockedIps(
