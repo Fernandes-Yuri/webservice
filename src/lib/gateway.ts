@@ -275,6 +275,115 @@ export async function adminRegister(
   }
 }
 
+// ---- TOTP (conta do admin) ---------------------------------------------
+
+export interface TotpEnrollResult {
+  success: boolean
+  otpauthUri: string
+  secret: string
+}
+
+export interface TotpStatusResult {
+  success: boolean
+  enabled: boolean
+  recoveryLeft: number
+}
+
+export interface TotpDisableResult {
+  success: boolean
+  message: string
+}
+
+export interface LoginStep2Result {
+  id: string
+  email: string
+  name: string
+  role: string
+}
+
+/**
+ * Segundo passo do login admin: valida senha + TOTP (ou recovery code).
+ * O token de sessao e gerado no portal apos validacao bem-sucedida.
+ */
+export async function loginStep2(
+  email: string,
+  password: string,
+  totpCode?: string,
+  recoveryCode?: string
+): Promise<LoginStep2Result | null> {
+  try {
+    const res = await gatewayFetch<{ success: boolean; user: LoginStep2Result }>(
+      '/api/admin/login-step2',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password, totpCode, recoveryCode }),
+      }
+    )
+    if (!res?.success || !res.user) return null
+    return res.user
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Gera segredo TOTP pendente para a conta (ativa apos confirmacao).
+ */
+export async function totpEnroll(
+  email: string
+): Promise<TotpEnrollResult | null> {
+  try {
+    const res = await gatewayFetch<{ success: boolean; otpauthUri: string; secret: string }>(
+      '/api/admin/totp/enroll',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
+    )
+    if (!res?.success) return null
+    return { success: true, otpauthUri: res.otpauthUri, secret: res.secret }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Retorna status TOTP da conta logada (enabled + recovery codes restantes).
+ */
+export async function totpStatus(): Promise<TotpStatusResult | null> {
+  try {
+    const res = await gatewayFetch<{ success: boolean; enabled: boolean; recoveryLeft: number }>(
+      '/api/admin/totp/status'
+    )
+    if (!res?.success) return null
+    return { success: true, enabled: res.enabled, recoveryLeft: res.recoveryLeft }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Desabilita TOTP da conta (exige codigo atual para confirmar).
+ */
+export async function totpDisable(
+  email: string,
+  totpCode: string
+): Promise<TotpDisableResult | null> {
+  try {
+    const res = await gatewayFetch<{ success: boolean; message: string }>(
+      '/api/admin/totp/disable',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, totpCode }),
+      }
+    )
+    if (!res?.success) return null
+    return { success: true, message: res.message }
+  } catch {
+    return null
+  }
+}
+
 // ---- Métricas (aggregate-only, k-anonimato no gateway) -----------------
 
 export async function getActiveUsersMetrics(
