@@ -47,8 +47,14 @@ export function useAuth() {
     }
   }, [])
 
+  // react-hooks/set-state-in-effect: checkSession chama setState de forma
+  // potencialmente síncrona (ramo !token). Envolver num agendador microtask
+  // quebra a cadeia "effect → setState síncrono" sem mudar o resultado:
+  // a sessão continua validada no mount e o loading só termina após.
   useEffect(() => {
-    checkSession()
+    void Promise.resolve().then(() => {
+      void checkSession()
+    })
   }, [checkSession])
 
   // AUD-WS07: reage ao logout disparado em OUTRA aba. O sessionStorage é por
