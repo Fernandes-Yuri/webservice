@@ -1,5 +1,6 @@
 import { getErrorMessage } from '@/lib/api-utils'
 import {
+  createFeedback,
   listFeedback,
   updateFeedbackStatus,
   type FeedbackItem,
@@ -176,10 +177,9 @@ const ALLOWED_CATEGORIES = new Set([
 /**
  * POST /api/feedback — Cria novo feedback (chamado pelo app mobile / PWA)
  *
- * D-WS1: o POST ainda NÃO vai ao gateway. A tabela 'feedbacks' dele não tem
- * as colunas screenshot_base64/is_high_priority (Frente 3 pendente), então
- * enviar pra lá agora = perder o print e a prioridade. Mantemos a gravação
- * local até a migration 014; a leitura já é unificada.
+ * D-WS1/T-13: delega a criação ao gateway via POST /api/sync/feedback,
+ * que replica na tabela 'feedbacks' do gateway. A tabela local em db.ts
+ * permanece por convenção do init, mas não é mais scritiva.
  */
 export async function POST(request: Request) {
   try {
@@ -192,11 +192,6 @@ export async function POST(request: Request) {
     if (!rateCheck.allowed) {
       return Response.json({ success: false, message: 'Muitas tentativas. Aguarde 1 minuto.' }, { status: 429 })
     }
-
-    // db.ts só permanece importado para ESTE caminho de escrita (D-WS1).
-    const { pool, initDatabase } = await import('@/lib/db')
-    let dbReady = false
-    if (!dbReady) { await initDatabase(); dbReady = true }
 
     const body = await request.json().catch(() => null)
     if (!body) {
@@ -241,28 +236,27 @@ export async function POST(request: Request) {
     }
 
     const risk = checkCriticalRisk(message, cleanTitle)
-    const crypto = await import('crypto')
-    const id = `fb-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
-
-    await pool.query(
-      `INSERT INTO feedback
-        (id, user_id, user_email, user_name, category, title, message,
-         input_method, app_version, device_info, screenshot_base64, screenshot_url,
-         status, is_high_priority, risk_reason)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'novo',$13,$14)`,
-      [
-        id, cleanUserId, cleanEmail, cleanName,
-        finalCategory, cleanTitle, message.trim(),
-        cleanInputMethod, cleanAppVersion, cleanDeviceInfo,
-        cleanScreenshot, typeof screenshotUrl === 'string' ? screenshotUrl.slice(0, 500) : null,
-        risk.isHighPriority, risk.riskReason || null,
-      ]
-    )
+    // D-WS1/T-13: agora delega a criação ao gateway via POST /api/sync/feedback
+    const result = await createFeedback({
+      userId: cleanUserId,
+      userEmail: cleanEmail,
+      userName: cleanName,
+      category: finalCategory,
+      title: cleanTitle,
+      message: message.trim(),
+      inputMethod: cleanInputMethod,
+      appVersion: cleanAppVersion,
+      deviceInfo: cleanDeviceInfo,
+      screenshotBase64: cleanScreenshot,
+      screenshotUrl: typeof screenshotUrl === 'string' ? screenshotUrl.slice(0, 500) : null,
+      isHighPriority: risk.isHighPriority,
+      riskReason: risk.riskReason || null,
+    })
 
     return Response.json({
       success: true,
       message: 'Feedback recebido com sucesso!',
-      id,
+      id: result.id,
     }, { status: 201 })
   } catch (error: unknown) {
     return Response.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
