@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
-import { pool, initDatabase } from '@/lib/db'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
-import { verifyTOTP } from '@/lib/account-totp'
+import { totpDisable } from '@/lib/gateway'
 
 /**
  * D-WS4 — Desativa o 2FA da conta.
@@ -12,6 +11,9 @@ import { verifyTOTP } from '@/lib/account-totp'
  *
  * Exige o codigo atual — desligar 2FA nao pode ser um clique sem provar
  * posse do segundo fator. Limpa segredo e codigos de recuperacao.
+ *
+ * Migrado para gateway (T-08): o pool.query() foi substituido por chamada
+ * ao gateway via gatewayFetch.
  */
 export async function POST(request: Request) {
   try {
@@ -34,37 +36,16 @@ export async function POST(request: Request) {
       }, { status: 400 })
     }
 
-    await initDatabase()
-
-    const res = await pool.query(
-      'SELECT id, totp_enabled, totp_secret FROM admin_users WHERE email = $1 LIMIT 1',
-      [email]
-    )
-    if (!res.rowCount || res.rowCount < 1) {
-      return NextResponse.json({ success: false, message: 'Conta não encontrada.' }, { status: 404 })
-    }
-    const user = res.rows[0]
-
-    if (!user.totp_enabled) {
+    // Chama o gateway: verifica TOTP e desabilita
+    const result = await totpDisable(email, cleanTotp)
+    if (!result) {
       return NextResponse.json({
         success: false,
-        message: 'A autenticação em dois fatores não está ativa nesta conta.'
-      }, { status: 400 })
-    }
-
-    if (!verifyTOTP(cleanTotp, user.totp_secret)) {
-      return NextResponse.json({
-        success: false,
-        message: 'Código do autenticador inválido ou expirado. Verifique o horário do celular.'
+        message: 'Código do autenticador inválido ou expirado.'
       }, { status: 401 })
     }
 
-    await pool.query(
-      'UPDATE admin_users SET totp_enabled = FALSE, totp_secret = NULL, totp_recovery_codes = $2 WHERE id = $1',
-      [user.id, []]
-    )
-
-    return NextResponse.json({ success: true, message: 'Autenticação em dois fatores desativada.' })
+    return NextResponse.json({ success: true, message: result.message })
   } catch (error: unknown) {
     return NextResponse.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
   }

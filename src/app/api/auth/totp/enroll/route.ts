@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
-import { pool, initDatabase } from '@/lib/db'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
-import { getTOTPUri } from '@/lib/totp'
-import { generateAccountSecret } from '@/lib/account-totp'
+import { totpEnroll } from '@/lib/gateway'
 import QRCode from 'qrcode'
 
 /**
@@ -15,6 +13,9 @@ import QRCode from 'qrcode'
  * codigo em /confirm. Re-emitir o QR substitui o segredo anterior — por
  * isso zera totp_enabled e obriga a re-confirmar (nao da pra ficar com
  * dois segredos validos ao mesmo tempo).
+ *
+ * Migrado para gateway (T-08): o pool.query() foi substituido por chamada
+ * ao gateway via gatewayFetch. O QR code continua sendo gerado localmente.
  */
 export async function POST(request: Request) {
   try {
@@ -24,18 +25,21 @@ export async function POST(request: Request) {
     }
     const email = verification.email
 
-    await initDatabase()
+    // Chama o gateway: gera e armazena o segredo pendente
+    const result = await totpEnroll(email)
+    if (!result) {
+      return NextResponse.json({ success: false, message: 'Erro ao gerar TOTP.' }, { status: 500 })
+    }
 
-    const secret = generateAccountSecret()
-    const otpauthUri = getTOTPUri(email, secret)
-    const qrDataUrl = await QRCode.toDataURL(otpauthUri)
+    // QR code gerado localmente (mesmo comportamento do original)
+    const qrDataUrl = await QRCode.toDataURL(result.otpauthUri)
 
-    await pool.query(
-      'UPDATE admin_users SET totp_secret = $1, totp_enabled = FALSE WHERE email = $2',
-      [secret, email]
-    )
-
-    return NextResponse.json({ success: true, otpauthUri, secret, qrDataUrl })
+    return NextResponse.json({
+      success: true,
+      otpauthUri: result.otpauthUri,
+      secret: result.secret,
+      qrDataUrl,
+    })
   } catch (error: unknown) {
     return NextResponse.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
   }
