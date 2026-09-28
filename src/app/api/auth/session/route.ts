@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server'
-import { getErrorMessage } from '@/lib/api-utils'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
 
 export async function POST(request: Request) {

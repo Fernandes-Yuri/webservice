@@ -112,7 +112,7 @@ export default function InactivityTracker() {
         </div>
 
         <p className="text-xs text-gray-500">
-          Mova o mouse ou clique em "Continuar Conectado" para manter a sessão.
+          Mova o mouse ou clique em &quot;Continuar Conectado&quot; para manter a sessão.
         </p>
 
         <div className="pt-2 flex gap-3">

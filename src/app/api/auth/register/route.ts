@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
-import { verifyTOTP } from '@/lib/totp'
 import { generateAdminSessionToken } from '@/lib/adminAuth'
 
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'

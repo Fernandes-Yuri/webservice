@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import {
   MessageSquare,
-  AlertTriangle,
   Lightbulb,
   Bug,
   HelpCircle,
@@ -132,7 +131,10 @@ export default function FeedbackManager() {
 
       if (data.success) {
         setFeedbacks(data.data || [])
-        setStats(data.stats || stats)
+        // Atualização funcional: evita a dependência de 'stats' no
+        // useCallback (react-hooks/exhaustive-deps) e a staleness que
+        // vinha junto dela — sempre parte do estado anterior.
+        setStats((prev) => data.stats ?? prev)
         setOutbreakAlert(data.outbreakAlert || null)
         setTotalPages(data.pagination?.totalPages || 1)
         setTotalCount(data.pagination?.total || 0)
@@ -389,6 +391,26 @@ export default function FeedbackManager() {
 
   return (
     <div className="space-y-6">
+      {/* O 'error' era setado em todas as falhas mas nunca exibido — o
+          operador ficava sem saber por que a lista não carregava ou o
+          status não atualizava. Agora há um banner explicando. */}
+      {error && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 text-red-800 p-3 rounded-xl flex items-center gap-2 text-sm"
+        >
+          <ShieldAlert size={16} className="text-red-600 shrink-0" />
+          <span>{error}</span>
+          <button
+            onClick={() => setError(null)}
+            className="ml-auto p-1 rounded hover:bg-red-100 text-red-600"
+            aria-label="Fechar aviso de erro"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Banner de Detecção de Surto / Tendência (Trending Topics) */}
       {outbreakAlert && (
         <div className="bg-gradient-to-r from-amber-500 to-orange-600 text-white p-4 rounded-xl shadow-md flex items-center justify-between">
@@ -760,6 +782,10 @@ export default function FeedbackManager() {
                 </label>
                 <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 flex items-center justify-between">
                   <div className="flex items-center gap-3">
+                    {/* data-URI dinâmica de screenshot — next/image não
+                        otimiza data-URIs, só adicionaria peso. Desativado
+                        conscientemente (@next/next/no-img-element). */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={selectedItem.screenshotBase64 ? `data:image/jpeg;base64,${selectedItem.screenshotBase64}` : selectedItem.screenshotUrl ?? ''}
                       alt="Print do problema"
@@ -860,6 +886,8 @@ export default function FeedbackManager() {
             >
               <X size={24} />
             </button>
+            {/* data-URI dinâmica de screenshot — mesmo caso do thumbnail. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewImage}
               alt="Visualização do print"

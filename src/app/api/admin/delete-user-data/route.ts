@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
   const startTime = Date.now()
   const deletedTables: string[] = []
   let successCount = 0
-  let lastError: string | null = null
+  const lastError: string | null = null
 
   // AUD-WS(M): rate limit + blocklist — esta era a ÚNICA rota sem proteção,
   // e é a mais destrutiva do painel. Limite baixo (5/min): exclusão LGPD não

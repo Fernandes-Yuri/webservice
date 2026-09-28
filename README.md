@@ -86,8 +86,7 @@ webservice/
 
 - **Painel de feedback**: lista paginada com filtros (categoria/status/
   prioridade/busca), KPIs, detecção de surto (>= 3 relatos da mesma
-  categoria em 24h) e export CSV.
-- **Triagem**: mudança de status (novo → investigando → resolvido →
+  categoria em 24h) e export CSV.- **Triagem**: mudança de status (novo → investigando → resolvido →
   arquivado) com marcação de alta prioridade por termo crítico
   ("socorro", "tela preta", "desmaiou"…).
 - **Exclusão LGPD** (`POST /api/admin/delete-user-data`): cascata
@@ -110,3 +109,13 @@ webservice/
 SQL 100% parametrizado · bcrypt custo 12 · HMAC com `timingSafeEqual` ·
 CSP (sem `unsafe-eval`) · headers HSTS/X-Frame/CORP · rate limit por rota ·
 CSV com escape de injeção de fórmula (`=`, `+`, `-`, `@`).
+
+## 🔧 Dívidas quitadas (28/09/2026 — branch `fix/ws01-ws05-*`)
+
+| ID | Correção |
+|---|---|
+| **D-WS01** | `POST /api/feedback/reply` agora é uma rota real (`src/app/api/feedback/reply/route.ts`). Antes vivia como `replyRoute` — função de nome arbitrário exportada em `route.ts`, que o Next.js App Router ignora: a rota **não existia**. |
+| **D-WS02** | Detecção de surto implementada de fato (era `outbreakAlert: null` fixo). Conta relatos por categoria numa janela de 24h sobre a base completa, com cache de 5 min para não recostear o gateway a cada debounce da busca. |
+| **D-WS03** | Filtro "Alta prioridade" funcional. A coluna prioridade era sempre "Normal" (o gateway não envia a flag); agora ela é derivada com o mesmo `checkCriticalRisk` do POST. O select `priority=high` lê a base completa e pagina localmente, como o `/export` já fazia. |
+| **D-WS04** | `src/lib/league-engine.ts` removido — 123 linhas sem nenhum importador. A Liga foi desativada por D61 e a rota `league/close-cycle` já tinha saído; o arquivo era órfão. |
+| **D-WS05** | `looksLikeRecoveryCode` removida — validação de formato exportada que nenhuma rota consumia (a verificação real é o bcrypt no `findRecoveryCodeIndex`). |

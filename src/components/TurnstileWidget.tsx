@@ -24,7 +24,13 @@ interface Props {
 export default function TurnstileWidget({ siteKey, onToken }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const cbRef = useRef(onToken)
-  cbRef.current = onToken
+
+  // Atualiza o ref num effect, nunca durante o render (react-hooks/refs).
+  // O effect do widget só depende de siteKey — sem isto, o callback
+  // capturado lá seria a versão stale do primeiro render.
+  useEffect(() => {
+    cbRef.current = onToken
+  }, [onToken])
 
   useEffect(() => {
     if (!siteKey) return

@@ -59,9 +59,4 @@ export async function findRecoveryCodeIndex(code: string, hashes: string[]): Pro
   return -1
 }
 
-/** Validacao de formato (feedback rapido; a verdade e o bcrypt no DB). */
-export function looksLikeRecoveryCode(code: string): boolean {
-  return /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(code.trim().toUpperCase())
-}
-
 export { verifyTOTP }
