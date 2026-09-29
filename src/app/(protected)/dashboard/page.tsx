@@ -1,17 +1,41 @@
 'use client'
 
 import { useAuth } from '@/lib/auth'
-import { useState } from 'react'
-import { MessageSquareHeart, ShieldCheck, BarChart3, KeyRound } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { MessageSquareHeart, ShieldCheck, BarChart3, KeyRound, ShoppingBag, AlertTriangle } from 'lucide-react'
 import FeedbackManager from '@/components/FeedbackManager'
 import MetricsPanel from '@/components/MetricsPanel'
 import SecurityPanel from '@/components/SecurityPanel'
+import GroceryPriceManager from '@/components/GroceryPriceManager'
 
 export default function DashboardPage() {
   const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState<'feedback' | 'metrics' | 'security'>('metrics')
+  const [activeTab, setActiveTab] = useState<'feedback' | 'metrics' | 'security' | 'grocery'>('metrics')
+  const [missingCount, setMissingCount] = useState<number | null>(null)
 
   void user // usado indiretamente via auth
+
+  useEffect(() => {
+    async function checkMissing() {
+      try {
+        const token = typeof window !== 'undefined' ? sessionStorage.getItem('admin_token') : null
+        const res = await fetch('/api/admin/grocery-prices/missing', {
+          headers: {
+            Authorization: token ? `Bearer ${token}` : '',
+          },
+        })
+        if (res.ok) {
+          const data = await res.json()
+          if (typeof data.total === 'number') {
+            setMissingCount(data.total)
+          }
+        }
+      } catch {
+        // silencioso
+      }
+    }
+    checkMissing()
+  }, [])
 
   return (
     <div className="mx-auto w-full max-w-[1680px] space-y-5 lg:space-y-6">
@@ -28,7 +52,7 @@ export default function DashboardPage() {
       </header>
 
       <div className="rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-sm">
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-4">
           <button
             onClick={() => setActiveTab('feedback')}
             className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
@@ -52,6 +76,23 @@ export default function DashboardPage() {
             Indicadores
           </button>
           <button
+            onClick={() => setActiveTab('grocery')}
+            className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'grocery'
+                ? 'bg-emerald-50 text-emerald-800 shadow-[inset_0_0_0_1px_#ccece4]'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <ShoppingBag size={18} />
+            <span>Preços Alimentos</span>
+            {typeof missingCount === 'number' && missingCount > 0 && (
+              <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">
+                <AlertTriangle size={11} />
+                {missingCount}
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => setActiveTab('security')}
             className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
               activeTab === 'security'
@@ -69,6 +110,8 @@ export default function DashboardPage() {
         <FeedbackManager />
       ) : activeTab === 'metrics' ? (
         <MetricsPanel />
+      ) : activeTab === 'grocery' ? (
+        <GroceryPriceManager />
       ) : (
         <SecurityPanel />
       )}

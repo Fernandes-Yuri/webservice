@@ -437,3 +437,59 @@ export async function getFeatureUsageMetrics(
     `/api/admin/metrics/feature-usage?days=${days}`
   )
 }
+
+// ---- Preços de Alimentos (Mercado Livre) --------------------------------
+
+export interface GroceryPriceItem {
+  food_name: string
+  search_term: string
+  price_avg: number | null
+  price_min: number | null
+  price_max: number | null
+  source: 'meli' | 'manual'
+  results_count: number
+  updated_at: string
+  needs_manual: boolean
+}
+
+export interface GroceryPricesResponse {
+  success: boolean
+  items: GroceryPriceItem[]
+  total: number
+}
+
+export interface GroceryMissingResponse {
+  success: boolean
+  total: number
+  items: GroceryPriceItem[]
+}
+
+/**
+ * Lista todos os itens do cache de preços (com e sem preço).
+ */
+export async function listGroceryPrices(): Promise<GroceryPricesResponse> {
+  return gatewayFetch<GroceryPricesResponse>('/api/admin/grocery-prices')
+}
+
+/**
+ * Lista apenas os itens que precisam de preço manual (needs_manual=true).
+ */
+export async function listGroceryMissing(): Promise<GroceryMissingResponse> {
+  return gatewayFetch<GroceryMissingResponse>('/api/admin/grocery-prices/missing')
+}
+
+/**
+ * Define um preço manual para um alimento.
+ */
+export async function setGroceryPriceManual(
+  foodName: string,
+  price: number
+): Promise<{ success: boolean }> {
+  return gatewayFetch<{ success: boolean }>(
+    `/api/admin/grocery-prices/${encodeURIComponent(foodName)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ price }),
+    }
+  )
+}
