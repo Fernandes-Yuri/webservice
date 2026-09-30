@@ -27,7 +27,10 @@ export default function NativeChallenge({ purpose, resetKey, onAnswer }: {
   }, [purpose, resetKey, generation, onAnswer])
   return <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
     <p className="text-xs font-semibold text-slate-700">Verificação de segurança</p>
-    <p id={`challenge-help-${purpose}`} className="text-xs text-slate-600">Deslize a peça até o espaço escuro. Você também pode usar as setas do teclado.</p>
+    <div id={`challenge-help-${purpose}`} className="text-xs text-slate-600 space-y-1">
+      <p><strong>Critério de acerto:</strong> encaixe a peça exatamente sobre o espaço escuro da imagem — o contorno branco da peça deve coincidir com o buraco.</p>
+      <p>Arraste a peça com o slider ou use as setas ← → do teclado. A cada erro você pode gerar um novo desafio. Prazo: 2 minutos.</p>
+    </div>
     {puzzle && <>
       <svg viewBox="0 0 320 160" className="w-full rounded-lg" role="img" aria-label="Encaixe a peça no espaço escuro da imagem">
         <image href={puzzle.image} width="320" height="160" />
