@@ -6,7 +6,7 @@ export interface ChallengeAnswer { id: string; answer: number }
 interface Puzzle { id: string; y: number; image: string; piece: string }
 interface CheckResponse { success: boolean; precision?: number; message?: string }
 
-const PRECISION_MINIMA = 92
+const PRECISION_MINIMA = 98.2
 
 export default function NativeChallenge({ purpose, resetKey, onAnswer }: {
   purpose: 'login' | 'register' | 'reset'; resetKey: number; onAnswer: (answer: ChallengeAnswer | null) => void
@@ -74,8 +74,10 @@ export default function NativeChallenge({ purpose, resetKey, onAnswer }: {
         onAnswer({ id: atual.id, answer: positionRef.current })
         setStatus(`Verificação concluída — precisão ${data.precision}%.`)
         setError('')
-      } else if (res.status === 400 || res.status === 403) {
-        setStatus('Fora do alvo (precisão abaixo de 92%). Novo desafio gerado automaticamente.')
+      } else if ((res.ok && data.success === false) || res.status === 400 || res.status === 403) {
+        // Desafio consumido (fora do alvo, expirado ou vinculo invalido):
+        // gera outro automaticamente — o operador nunca fica na mao.
+        setStatus(`Fora do alvo (precisão abaixo de ${PRECISION_MINIMA}%). Novo desafio gerado automaticamente.`)
         regenerar()
       } else {
         setError(data.message || 'Não foi possível verificar o desafio. Gere outro desafio e tente de novo.')
@@ -99,7 +101,7 @@ export default function NativeChallenge({ purpose, resetKey, onAnswer }: {
   return <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
     <p className="text-xs font-semibold text-slate-700">Verificação de segurança</p>
     <div id={`challenge-help-${purpose}`} className="text-xs text-slate-600 space-y-1">
-      <p><strong>Critério de acerto:</strong> arraste a peça de uma vez só e solte exatamente sobre o espaço escuro — precisão mínima de {PRECISION_MINIMA}% em relação ao alvo.</p>
+      <p><strong>Critério de acerto:</strong> arraste a peça de uma vez só e solte exatamente sobre o espaço escuro — precisão mínima de {PRECISION_MINIMA}% em relação ao alvo (erro de até 4px).</p>
       <p>Controles: arraste com o slider ou use as setas ← → e pressione Enter. Se soltar fora do alvo, o desafio é invalidado e outro é gerado automaticamente. Prazo: 2 minutos.</p>
     </div>
     {puzzle && <>
