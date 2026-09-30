@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test portal-auth.test.cjs"
   },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -19,6 +20,7 @@
     "qrcode": "^1.5.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "sharp": "0.35.4",
     "tailwind-merge": "^2.5.2"
   },
   "devDependencies": {

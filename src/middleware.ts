@@ -36,7 +36,7 @@ export function middleware(req: NextRequest) {
   }
 
   // Telas de auth: 30 req/min por IP (segura reload-loop tipo o do dia 13/09)
-  if (path === '/sign-in' || path === '/') {
+  if (path === '/sign-in' || path === '/recover-password' || path === '/') {
     const r = checkRateLimit(`auth-page:${ip}`, 30, 60000)
     if (!r.allowed) {
       return new NextResponse('Too Many Requests', {
@@ -53,5 +53,5 @@ export const config = {
   // AUD-WS06 (resíduo): /dashboard ficava de fora — a página só tinha o gate
   // client-side; um IP banido ou em flood de requisições não era barrado nem
   // limitado nas telas do painel. Agora o middleware cobre o painel inteiro.
-  matcher: ['/api/:path*', '/sign-in', '/', '/dashboard/:path*'],
+  matcher: ['/api/:path*', '/sign-in', '/recover-password', '/', '/dashboard/:path*'],
 }

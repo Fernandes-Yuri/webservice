@@ -8,7 +8,7 @@ export async function POST(request: Request) {
 
     // Aceita token pelo cabeçalho de Autorização ou pelo corpo da requisição
     const tokenToVerify = authHeader || (token ? `Bearer ${token}` : null)
-    const verification = verifyAdminSessionToken(tokenToVerify)
+    const verification = await verifyAdminSessionToken(tokenToVerify)
 
     if (verification.valid) {
       return NextResponse.json({
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   try {
     const authHeader = request.headers.get('authorization')
-    const verification = verifyAdminSessionToken(authHeader)
+    const verification = await verifyAdminSessionToken(authHeader)
 
     if (verification.valid) {
       return NextResponse.json({

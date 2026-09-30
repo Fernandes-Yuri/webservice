@@ -10,7 +10,7 @@ import { getActiveUsersMetrics } from '@/lib/gateway'
  * usa o SERVICE_TOKEN. Assim o token de servico nunca chega ao cliente.
  */
 export async function GET(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) {
     return NextResponse.json({ success: false, message: 'Acesso não autorizado.' }, { status: 401 })
   }

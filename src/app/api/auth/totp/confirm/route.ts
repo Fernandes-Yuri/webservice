@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server'
-import { getErrorMessage } from '@/lib/api-utils'
-import { pool, initDatabase } from '@/lib/db'
+import { totpConfirm } from '@/lib/gateway'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
-import { verifyTOTP, generateRecoveryCodes, hashRecoveryCodes } from '@/lib/account-totp'
 
 /**
  * D-WS4 — Confirma o TOTP pendente e ATIVA o 2FA da conta.
@@ -16,7 +14,7 @@ import { verifyTOTP, generateRecoveryCodes, hashRecoveryCodes } from '@/lib/acco
  */
 export async function POST(request: Request) {
   try {
-    const verification = verifyAdminSessionToken(request.headers.get('authorization'))
+    const verification = await verifyAdminSessionToken(request.headers.get('authorization'))
     if (!verification.valid || !verification.email) {
       return NextResponse.json({ success: false, message: 'Não autorizado.' }, { status: 401 })
     }
@@ -35,41 +33,9 @@ export async function POST(request: Request) {
       }, { status: 400 })
     }
 
-    await initDatabase()
-
-    const res = await pool.query(
-      'SELECT id, totp_secret FROM admin_users WHERE email = $1 LIMIT 1',
-      [email]
-    )
-    if (!res.rowCount || res.rowCount < 1) {
-      return NextResponse.json({ success: false, message: 'Conta não encontrada.' }, { status: 404 })
-    }
-    const user = res.rows[0]
-
-    if (!user.totp_secret) {
-      return NextResponse.json({
-        success: false,
-        message: 'Nenhum segredo pendente. Gere o QR code primeiro (POST /api/auth/totp/enroll).'
-      }, { status: 400 })
-    }
-
-    if (!verifyTOTP(cleanTotp, user.totp_secret)) {
-      return NextResponse.json({
-        success: false,
-        message: 'Código do autenticador inválido ou expirado. Verifique o horário do celular.'
-      }, { status: 401 })
-    }
-
-    const codes = generateRecoveryCodes()
-    const hashes = await hashRecoveryCodes(codes)
-
-    await pool.query(
-      'UPDATE admin_users SET totp_enabled = TRUE, totp_recovery_codes = $2 WHERE id = $1',
-      [user.id, hashes]
-    )
-
-    return NextResponse.json({ success: true, recoveryCodes: codes })
-  } catch (error: unknown) {
-    return NextResponse.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
+    const result = await totpConfirm(email, cleanTotp)
+    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
+  } catch {
+    return NextResponse.json({ success: false, message: 'Não foi possível confirmar o vínculo. Verifique o código e o horário do celular; aguarde antes de tentar novamente.' }, { status: 400 })
   }
 }

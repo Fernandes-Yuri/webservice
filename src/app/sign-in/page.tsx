@@ -3,7 +3,8 @@
 import { useState, useRef, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { LogIn, UserPlus, ShieldCheck, KeyRound, Clock, Lock, Mail, User } from 'lucide-react'
-import TurnstileWidget from '@/components/TurnstileWidget'
+import NativeChallenge, { ChallengeAnswer } from '@/components/NativeChallenge'
+import Link from 'next/link'
 
 function BragaLogo() {
   return (
@@ -53,13 +54,13 @@ export default function SignInPage() {
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
+  const [antiBot, setAntiBot] = useState<ChallengeAnswer | null>(null)
+  const [challengeKey, setChallengeKey] = useState(0)
   // D-WS4: login em dois passos (senha -> TOTP da conta / codigo de recuperacao)
   const [loginStep, setLoginStep] = useState<'password' | 'totp'>('password')
   const [totpLoginCode, setTotpLoginCode] = useState('')
   const [recoveryCode, setRecoveryCode] = useState('')
   const [useRecovery, setUseRecovery] = useState(false)
-  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
   const router = useRouter()
 
   // AUD-WS(B): o setTimeout de redirect nao tinha cleanup — se o operador
@@ -82,7 +83,7 @@ export default function SignInPage() {
       const res = await fetch('/api/auth/login-step1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, turnstileToken })
+        body: JSON.stringify({ email, password, antiBot })
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
@@ -94,6 +95,8 @@ export default function SignInPage() {
       // codigo de recuperacao) antes de conceder qualquer acesso.
       if (data.requiresTotp) {
         setLoginStep('totp')
+        setChallengeKey(k => k + 1)
+        setAntiBot(null)
         setUseRecovery(false)
         setTotpLoginCode('')
         setRecoveryCode('')
@@ -107,6 +110,8 @@ export default function SignInPage() {
       }
       router.push('/dashboard')
     } catch (err: unknown) {
+      setAntiBot(null)
+      setChallengeKey(k => k + 1)
       setError(err instanceof Error ? err.message : 'Erro ao realizar login.')
       setLoading(false)
     }
@@ -137,8 +142,8 @@ export default function SignInPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           useRecovery
-            ? { email, password, recoveryCode: recoveryCode.trim() }
-            : { email, password, totpCode: digits }
+            ? { email, password, recoveryCode: recoveryCode.trim(), antiBot }
+            : { email, password, totpCode: digits, antiBot }
         )
       })
       const data = await res.json()
@@ -152,6 +157,8 @@ export default function SignInPage() {
       }
       router.push('/dashboard')
     } catch (err: unknown) {
+      setAntiBot(null)
+      setChallengeKey(k => k + 1)
       setError(err instanceof Error ? err.message : 'Erro ao confirmar o segundo fator.')
       setLoading(false)
     }
@@ -187,7 +194,7 @@ export default function SignInPage() {
           email,
           password,
           masterTotpCode: totpCode,
-          turnstileToken
+          antiBot
         })
       })
       const data = await res.json()
@@ -204,6 +211,8 @@ export default function SignInPage() {
         router.push('/dashboard')
       }, 1000)
     } catch (err: unknown) {
+      setAntiBot(null)
+      setChallengeKey(k => k + 1)
       setError(err instanceof Error ? err.message : 'Erro ao registrar conta.')
       setLoading(false)
     }
@@ -354,9 +363,11 @@ export default function SignInPage() {
                   : 'Sem acesso ao autenticador? Usar um código de recuperação'}
               </button>
 
+              <NativeChallenge key={`login-second-factor-${challengeKey}`} purpose="login" resetKey={challengeKey} onAnswer={setAntiBot} />
+
               <button
                 type="submit"
-                disabled={loading || (useRecovery ? !recoveryCode.trim() : totpLoginCode.length !== 6)}
+                disabled={loading || !antiBot || (useRecovery ? !recoveryCode.trim() : totpLoginCode.length !== 6)}
                 className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
                 style={{ background: loading ? '#007a60' : '#00A884' }}
               >
@@ -415,17 +426,18 @@ export default function SignInPage() {
                 </div>
               </div>
 
-              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+              <NativeChallenge key={`${mode}-${challengeKey}`} purpose={mode} resetKey={challengeKey} onAnswer={setAntiBot} />
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !antiBot}
                 className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
                 style={{ background: loading ? '#007a60' : '#00A884' }}
               >
                 <LogIn size={17} />
                 {loading ? 'Autenticando...' : 'Entrar no Sistema'}
               </button>
+              <Link href="/recover-password" className="block text-center text-sm text-emerald-800 underline">Esqueci minha senha</Link>
             </form>
             )
           ) : (
@@ -531,11 +543,11 @@ export default function SignInPage() {
                 />
               </div>
 
-              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+              <NativeChallenge key={`${mode}-${challengeKey}`} purpose={mode} resetKey={challengeKey} onAnswer={setAntiBot} />
 
               <button
                 type="submit"
-                disabled={loading || totpCode.length !== 6}
+                disabled={loading || !antiBot || totpCode.length !== 6}
                 className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
                 style={{ background: loading ? '#007a60' : '#00A884' }}
               >

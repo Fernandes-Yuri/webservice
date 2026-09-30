@@ -1,0 +1,104 @@
+// Testes locais dos contratos do portal, sem credenciais ou serviços reais.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const ts = require('typescript')
+
+process.env.ADMIN_SESSION_SECRET = 'segredo-ficticio-exclusivo-dos-testes-00000000'
+process.env.SERVICE_TOKEN = 'servico-ficticio-exclusivo-dos-testes'
+
+function load(file, mocks = {}, fetchMock = global.fetch) {
+  const filename = path.join(__dirname, file)
+  const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText
+  const testModule = { exports: {} }
+  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, console, setTimeout, clearTimeout, AbortController, fetch: fetchMock }
+  vm.runInNewContext(source, context, { filename })
+  return testModule.exports
+}
+
+test('sessões assinadas consultam a versão e falham fechadas', async () => {
+  const auth = load('src/lib/adminAuth.ts', { '@/lib/gateway': { adminSessionValid: async (email, version) => email === 'a@example.test' && version === 2 } })
+  const valid = auth.generateAdminSessionToken('a@example.test', 'admin', 2)
+  assert.equal((await auth.verifyAdminSessionToken(`Bearer ${valid}`)).valid, true)
+  const old = auth.generateAdminSessionToken('a@example.test', 'admin', 1)
+  assert.equal((await auth.verifyAdminSessionToken(`Bearer ${old}`)).valid, false)
+  assert.equal((await auth.verifyAdminSessionToken(`Bearer ${valid}x`)).valid, false)
+  const offline = load('src/lib/adminAuth.ts', { '@/lib/gateway': { adminSessionValid: async () => { throw Error('offline') } } })
+  assert.equal((await offline.verifyAdminSessionToken(`Bearer ${valid}`)).valid, false)
+})
+
+test('antirrobô exige cookie e estrutura válidos e vincula a finalidade', async () => {
+  let called = 0
+  const mocks = { 'next/headers': { cookies: async () => ({ get: () => ({ value: 'a'.repeat(64) }) }) }, '@/lib/gateway': { nativeChallenge: async (action, payload) => {
+    called++; assert.equal(action, 'verify'); assert.equal(payload.purpose, 'reset'); assert.equal(payload.binding.length, 64); return { success: true }
+  } } }
+  const lib = load('src/lib/native-antibot.ts', mocks)
+  assert.equal(await lib.verifyNativeChallenge(null, 'reset'), false)
+  assert.equal(await lib.verifyNativeChallenge({ id: 'a'.repeat(32), answer: Infinity }, 'reset'), false)
+  assert.equal(await lib.verifyNativeChallenge({ id: 'a'.repeat(32), answer: 100 }, 'reset'), true)
+  assert.equal(called, 1)
+  mocks['next/headers'] = { cookies: async () => ({ get: () => undefined }) }
+  assert.equal(await load('src/lib/native-antibot.ts', mocks).verifyNativeChallenge({ id: 'a'.repeat(32), answer: 100 }, 'reset'), false)
+})
+
+test('recuperação nunca chama o gateway sem antirrobô', async () => {
+  let changed = false
+  const route = load('src/app/api/auth/password-reset/route.ts', {
+    '@/lib/gateway': { resetAdminPassword: async () => { changed = true } },
+    '@/lib/native-antibot': { verifyNativeChallenge: async () => false, challengeFailure: { success: false } },
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  })
+  const response = await route.POST(new Request('http://localhost/api/auth/password-reset', { method: 'POST', body: JSON.stringify({ email: 'a@example.test', password: 'senha-segura', masterTotpCode: '123456' }) }))
+  assert.equal(response.status, 403)
+  assert.equal(changed, false)
+})
+
+test('desafio entrega PNG sem expor coordenada de resposta', async () => {
+  let stored
+  const route = load('src/app/api/auth/challenge/route.ts', {
+    'next/headers': { cookies: async () => ({ get: () => undefined }) },
+    '@/lib/gateway': { nativeChallenge: async (action, payload) => { stored = payload; return { success: true } } },
+    '@/lib/native-antibot': { CHALLENGE_COOKIE: 'braga_challenge_binding' },
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  })
+  const response = await route.POST(new Request('http://localhost/api/auth/challenge', { method: 'POST', body: JSON.stringify({ purpose: 'login' }) }))
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.equal('answer' in data, false)
+  assert.equal('binding' in data, false)
+  assert.ok(stored.answer >= 70 && stored.answer <= 260)
+  assert.match(data.image, /^data:image\/png;base64,/)
+  assert.match(response.headers.get('set-cookie'), /HttpOnly/i)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+})
+
+test('cliente TOTP envia declaração assinada de identidade em header separado', async () => {
+  let observed
+  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => { observed = { url, init }; return { ok: true, json: async () => ({ success: true, enabled: true, recoveryLeft: 8 }) } })
+  await gateway.totpStatus('a@example.test')
+  const [encoded, signature] = observed.init.headers['X-Admin-Identity'].split('.')
+  const data = JSON.parse(Buffer.from(encoded, 'base64url'))
+  assert.equal(data.email, 'a@example.test')
+  assert.equal(data.path, '/api/admin/totp/status')
+  assert.equal(signature.length, 64)
+  assert.equal(observed.init.headers.Authorization, `Bearer ${process.env.SERVICE_TOKEN}`)
+})
+
+test('preços rejeitam entrada parcial e aceitam valor decimal', async () => {
+  let saved
+  const route = load('src/app/api/admin/grocery-prices/route.ts', {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
+    '@/lib/gateway': { setGroceryPriceManual: async (name, price) => { saved = price; return { success: true } } },
+  })
+  for (const value of ['8abc', '8.50', -1, 1.234, 100000000]) {
+    const response = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ food_name: 'Arroz', price: value }) }))
+    assert.equal(response.status, 400)
+  }
+  const response = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ food_name: 'Arroz', price: 8.50 }) }))
+  assert.equal(response.status, 200)
+  assert.equal(saved, 8.50)
+})

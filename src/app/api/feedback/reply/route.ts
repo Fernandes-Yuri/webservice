@@ -16,7 +16,7 @@ import { getErrorMessage } from '@/lib/api-utils'
 export async function POST(request: Request) {
   try {
     const authHeader = request.headers.get('authorization')
-    const adminSession = verifyAdminSessionToken(authHeader)
+    const adminSession = await verifyAdminSessionToken(authHeader)
     if (!adminSession.valid) {
       return Response.json({ success: false, message: 'Acesso não autorizado.' }, { status: 401 })
     }

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
 import { generateAdminSessionToken } from '@/lib/adminAuth'
 import { loginStep2 } from '@/lib/gateway'
+import { verifyNativeChallenge, challengeFailure } from '@/lib/native-antibot'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 
 /**
  * D-WS4 — Segundo passo do login (2FA por conta).
@@ -18,12 +20,19 @@ import { loginStep2 } from '@/lib/gateway'
  */
 export async function POST(request: Request) {
   try {
+    if (!checkRateLimit(`login2:${getClientIp(request)}`, 5, 60000).allowed) {
+      return NextResponse.json({ success: false, message: 'Muitas tentativas. Aguarde um minuto.' }, { status: 429 })
+    }
     const body = await request.json().catch(() => null)
     if (!body) {
       return NextResponse.json({ success: false, message: 'Payload inválido.' }, { status: 400 })
     }
 
-    const { email, password, totpCode, recoveryCode } = body
+    const { email, password, totpCode, recoveryCode, antiBot } = body
+
+    if (!await verifyNativeChallenge(antiBot, 'login')) {
+      return NextResponse.json(challengeFailure, { status: 403 })
+    }
 
     if (!email || !password) {
       return NextResponse.json({ success: false, message: 'E-mail e senha são obrigatórios.' }, { status: 400 })
@@ -39,7 +48,7 @@ export async function POST(request: Request) {
     }
 
     const inputEmail = String(email).toLowerCase().trim()
-    const inputPassword = String(password).trim()
+    const inputPassword = String(password)
 
     // Chama o gateway: valida credenciais + TOTP + consome recovery code se aplicavel
     const user = await loginStep2(inputEmail, inputPassword, cleanTotp, cleanRecovery)
@@ -47,7 +56,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: 'Credenciais inválidas.' }, { status: 401 })
     }
 
-    const token = generateAdminSessionToken(user.email, user.role as 'superadmin' | 'admin')
+    const token = generateAdminSessionToken(user.email, user.role as 'superadmin' | 'admin', user.session_version)
 
     return NextResponse.json({
       success: true,

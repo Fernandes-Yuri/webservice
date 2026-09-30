@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   }
 
   const authHeader = request.headers.get('authorization')
-  const auth = verifyAdminSessionToken(authHeader)
+  const auth = await verifyAdminSessionToken(authHeader)
   if (!auth.valid) {
     return NextResponse.json(
       { success: false, message: 'Acesso não autorizado.' },
