@@ -70,7 +70,8 @@ test('desafio entrega PNG sem expor coordenada de resposta', async () => {
   const data = await response.json()
   assert.equal('answer' in data, false)
   assert.equal('binding' in data, false)
-  assert.ok(stored.answer >= 70 && stored.answer <= 260)
+  // Faixa 70–239: fim (260) e inicio (0) do slider nunca sao resposta valida.
+  assert.ok(stored.answer >= 70 && stored.answer <= 239)
   assert.match(data.image, /^data:image\/png;base64,/)
   assert.match(response.headers.get('set-cookie'), /HttpOnly/i)
   assert.equal(response.headers.get('cache-control'), 'no-store')
@@ -115,4 +116,47 @@ test('segundo passo do login não cobra um novo desafio antirrobô', async () =>
   const response = await route.POST(new Request('http://localhost/api/auth/login-step2', { method: 'POST', body: JSON.stringify({ email: 'a@example.test', password: 'senha-segura', totpCode: '123456' }) }))
   assert.equal(response.status, 401)
   assert.equal(challengeConsulted, false)
+})
+
+test('check do desafio exige cookie de vínculo antes de chamar o gateway', async () => {
+  let consulted = false
+  const route = load('src/app/api/auth/challenge/check/route.ts', {
+    '@/lib/native-antibot': { challengeBinding: async () => null },
+    '@/lib/gateway': { nativeChallenge: async () => { consulted = true; return { success: true } } },
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  })
+  const response = await route.POST(new Request('http://localhost/api/auth/challenge/check', { method: 'POST', body: JSON.stringify({ id: 'a'.repeat(32), answer: 100, purpose: 'login' }) }))
+  assert.equal(response.status, 403)
+  assert.equal(consulted, false)
+})
+
+test('check do desafio valida a tentativa e devolve a precisão', async () => {
+  const mocks = {
+    '@/lib/native-antibot': { challengeBinding: async () => 'hash-vinculo' },
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  }
+  let observed
+  const route = load('src/app/api/auth/challenge/check/route.ts', {
+    ...mocks,
+    '@/lib/gateway': { nativeChallenge: async (action, payload) => { observed = { action, payload }; return { success: true, precision: 96 } } },
+  })
+  const response = await route.POST(new Request('http://localhost/api/auth/challenge/check', { method: 'POST', body: JSON.stringify({ id: 'a'.repeat(32), answer: 121, purpose: 'login' }) }))
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.equal(data.success, true)
+  assert.equal(data.precision, 96)
+  assert.equal(observed.action, 'check')
+  assert.equal(observed.payload.answer, 121)
+  assert.equal(observed.payload.binding, 'hash-vinculo')
+
+  const invalida = load('src/app/api/auth/challenge/check/route.ts', { ...mocks, '@/lib/gateway': { nativeChallenge: async () => { throw new Error('nao deveria ser chamado') } } })
+  for (const tentativa of [
+    { id: 'a'.repeat(32), answer: 261, purpose: 'login' },
+    { id: 'curto', answer: 100, purpose: 'login' },
+    { id: 'a'.repeat(32), answer: 100, purpose: 'outro' },
+    null,
+  ]) {
+    const resposta = await invalida.POST(new Request('http://localhost/api/auth/challenge/check', { method: 'POST', body: JSON.stringify(tentativa) }))
+    assert.equal(resposta.status, 400)
+  }
 })
