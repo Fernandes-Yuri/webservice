@@ -26,6 +26,9 @@ interface GroceryItem {
   needs_manual: boolean
 }
 
+/** Formata em Real no padrão pt-BR (vírgula decimal), ex.: R$ 7,50. */
+const fmtBRL = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`
+
 export default function GroceryPriceManager() {
   const [items, setItems] = useState<GroceryItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -317,8 +320,8 @@ export default function GroceryPriceManager() {
                 <tr className="border-b border-slate-100 bg-slate-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="px-5 py-3.5">Alimento</th>
                   <th className="px-5 py-3.5">Termo Mercado Livre</th>
-                  <th className="px-5 py-3.5">Preço Médio</th>
-                  <th className="px-5 py-3.5">Faixa (Mín / Máx)</th>
+                  <th className="whitespace-nowrap px-5 py-3.5">Preço Médio</th>
+                  <th className="whitespace-nowrap px-5 py-3.5">Faixa (Mín – Máx)</th>
                   <th className="px-5 py-3.5">Origem</th>
                   <th className="px-5 py-3.5">Amostras MELI</th>
                   <th className="px-5 py-3.5">Última atualização</th>
@@ -329,6 +332,15 @@ export default function GroceryPriceManager() {
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredItems.map((item) => {
                   const hasPrice = item.price_avg !== null && item.price_avg > 0
+                  const min = item.price_min
+                  const max = item.price_max
+                  const avg = item.price_avg
+                  const hasRange = min !== null && max !== null && avg !== null && min > 0 && max > 0
+                  const sameValue = hasRange && min === max
+                  // Posicao da media dentro da faixa (0% = min, 100% = max).
+                  const avgPct = hasRange && max > min
+                    ? Math.min(100, Math.max(0, ((avg - min) / (max - min)) * 100))
+                    : 50
                   return (
                     <tr key={item.food_name} className="transition hover:bg-slate-50/50">
                       <td className="px-5 py-4 font-semibold text-slate-900">
@@ -342,18 +354,35 @@ export default function GroceryPriceManager() {
                       </td>
                       <td className="px-5 py-4 font-bold">
                         {hasPrice ? (
-                          <span className="text-slate-900">
-                            R$ {item.price_avg?.toFixed(2).replace('.', ',')}
+                          <span className="whitespace-nowrap text-slate-900 tabular-nums">
+                            {fmtBRL(item.price_avg as number)}
                           </span>
                         ) : (
                           <span className="text-xs font-semibold text-amber-700">— Sem preço</span>
                         )}
                       </td>
-                      <td className="px-5 py-4 text-xs text-slate-500">
-                        {item.price_min && item.price_max ? (
-                          <span>
-                            R$ {item.price_min.toFixed(2)} - R$ {item.price_max.toFixed(2)}
-                          </span>
+                      <td className="px-5 py-4">
+                        {hasRange ? (
+                          <div className="whitespace-nowrap">
+                            <span className="text-xs font-semibold tabular-nums text-slate-700">
+                              {sameValue ? fmtBRL(min as number) : (
+                                <>
+                                  {fmtBRL(min as number)} <span className="font-normal text-slate-400">–</span> {fmtBRL(max as number)}
+                                </>
+                              )}
+                            </span>
+                            {!sameValue && (
+                              <div
+                                className="relative mt-1.5 h-1.5 w-28 rounded-full bg-slate-200"
+                                title={`Média: ${fmtBRL(avg as number)}`}
+                              >
+                                <span
+                                  className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#00A884] ring-2 ring-white"
+                                  style={{ left: `${avgPct}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -374,7 +403,7 @@ export default function GroceryPriceManager() {
                         )}
                       </td>
                       <td className="px-5 py-4 text-xs text-slate-600">{item.results_count ?? 0}</td>
-                      <td className="px-5 py-4 text-xs text-slate-600">{item.updated_at ? new Date(item.updated_at).toLocaleString('pt-BR') : 'Ainda não atualizado'}</td>
+                      <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-600">{item.updated_at ? new Date(item.updated_at).toLocaleString('pt-BR') : 'Ainda não atualizado'}</td>
                       <td className="px-5 py-4">
                         {item.needs_manual || !hasPrice ? (
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 border border-amber-200">
