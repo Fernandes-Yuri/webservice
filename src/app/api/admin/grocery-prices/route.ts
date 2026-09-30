@@ -7,7 +7,7 @@ function unauthorized() {
 }
 
 export async function GET(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
 
   try {
@@ -25,15 +25,15 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
 
   try {
     const body = await request.json().catch(() => null)
     const foodName = typeof body?.food_name === 'string' ? body.food_name.trim() : ''
-    const price = typeof body?.price === 'number' ? body.price : parseFloat(body?.price)
+    const price = body?.price
 
-    if (!foodName || isNaN(price) || price <= 0) {
+    if (!foodName || foodName.length > 200 || typeof price !== 'number' || !Number.isFinite(price) || price <= 0 || price > 99999999.99 || Math.abs(price * 100 - Math.round(price * 100)) > 0.000001) {
       return NextResponse.json(
         { success: false, message: 'Alimento e preço válido são obrigatórios.' },
         { status: 400 }

@@ -17,7 +17,7 @@ import { totpDisable } from '@/lib/gateway'
  */
 export async function POST(request: Request) {
   try {
-    const verification = verifyAdminSessionToken(request.headers.get('authorization'))
+    const verification = await verifyAdminSessionToken(request.headers.get('authorization'))
     if (!verification.valid || !verification.email) {
       return NextResponse.json({ success: false, message: 'Não autorizado.' }, { status: 401 })
     }

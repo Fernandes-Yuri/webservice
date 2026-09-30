@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { adminSessionValid } from '@/lib/gateway'
 
 /**
  * Retorna o segredo obrigatório das variáveis de ambiente.
@@ -19,17 +20,19 @@ export interface AdminTokenPayload {
   email: string
   role: 'superadmin' | 'admin'
   exp: number
+  version: number
 }
 
 /**
  * Emite um token de sessão administrativa assinado com HMAC-SHA256.
  * Usa getAdminSecret() para garantir que o segredo está sempre presente.
  */
-export function generateAdminSessionToken(email: string, role: 'superadmin' | 'admin' = 'admin'): string {
+export function generateAdminSessionToken(email: string, role: 'superadmin' | 'admin' = 'admin', version = 0): string {
   const adminSecret = getAdminSecret()
   const payload: AdminTokenPayload = {
     email: email.toLowerCase().trim(),
     role,
+    version,
     exp: Date.now() + 24 * 60 * 60 * 1000 // 24 horas de validade
   }
   const payloadBase64 = Buffer.from(JSON.stringify(payload)).toString('base64url')
@@ -66,7 +69,7 @@ export function generateDeleteToken(userId: string): string {
  * Valida a integridade e expiração do token de sessão administrativa.
  * Retorna { valid: false } em qualquer cenário inseguro (fail-closed).
  */
-export function verifyAdminSessionToken(authHeader: string | null): { valid: boolean; email?: string; role?: string } {
+export async function verifyAdminSessionToken(authHeader: string | null): Promise<{ valid: boolean; email?: string; role?: string }> {
   const adminSecret = getAdminSecret()
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -112,11 +115,18 @@ export function verifyAdminSessionToken(authHeader: string | null): { valid: boo
     )
 
     // Verifica expiração
-    if (Date.now() > payload.exp) {
+    if (!Number.isFinite(payload.exp) || Date.now() > payload.exp) {
       return { valid: false }
     }
 
     if (!payload.email || !['admin', 'superadmin'].includes(payload.role)) {
+      return { valid: false }
+    }
+
+    // Tokens antigos correspondem à versão inicial. Depois de recuperar a
+    // senha, nenhum token de versão anterior autoriza uma operação no portal.
+    const version = payload.version ?? 0
+    if (!Number.isInteger(version) || version < 0 || !await adminSessionValid(payload.email, version)) {
       return { valid: false }
     }
 

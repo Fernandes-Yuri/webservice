@@ -16,12 +16,12 @@ import { totpStatus } from '@/lib/gateway'
  */
 export async function GET(request: Request) {
   try {
-    const verification = verifyAdminSessionToken(request.headers.get('authorization'))
+    const verification = await verifyAdminSessionToken(request.headers.get('authorization'))
     if (!verification.valid || !verification.email) {
       return NextResponse.json({ success: false, message: 'Não autorizado.' }, { status: 401 })
     }
 
-    const result = await totpStatus()
+    const result = await totpStatus(verification.email)
     if (!result) {
       return NextResponse.json({ success: false, message: 'Erro ao buscar status.' }, { status: 500 })
     }

@@ -7,7 +7,7 @@ import { getFeatureUsageMetrics } from '@/lib/gateway'
  * em active-users).
  */
 export async function GET(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) {
     return NextResponse.json({ success: false, message: 'Acesso não autorizado.' }, { status: 401 })
   }

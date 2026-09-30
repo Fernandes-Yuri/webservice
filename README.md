@@ -21,8 +21,8 @@
 - **Gateway API** via `src/lib/gateway.ts` (HTTP + `SERVICE_TOKEN`) — leituras
   e operações admin; o PostgreSQL direto ficou só para a gravação do app
   (`src/lib/db.ts`) até a migration 014
-- **Cloudflare Turnstile** no login + **TOTP 2FA por conta** (D-WS4): o TOTP
-  mestre do env autoriza cadastros; cada operador ativa o 2FA da própria
+- **Desafio visual nativo** no login, cadastro e recuperação + **TOTP 2FA por conta**: o TOTP
+  mestre configurado no gateway autoriza cadastros e recuperação; cada operador ativa o 2FA da própria
   conta (QR) e o login passa a dois passos, com códigos de recuperação
 
 ## 🚀 Quick Start
@@ -47,19 +47,15 @@ GATEWAY_BASE_URL=https://api.bragasaude.online   # override p/ homelab
 
 DATABASE_URL=postgresql://user:password@host:5432/bragasaude?sslmode=require
 ADMIN_SESSION_SECRET=               # >= 32 chars; openssl rand -base64 48
-# TOTP mestre: autoriza o CADASTRO de admins (register). O 2FA do login
-# (por conta) fica no DB, nao aqui — veja "Login em dois passos".
-ADMIN_TOTP_SECRET=
-ADMIN_EMAIL=                        # opcional: so o fallback superadmin do .env
-ADMIN_PASSWORD=
-# Turnstile: OU as duas preenchidas, OU as duas vazias (desliga).
+# ADMIN_TOTP_SECRET é configurado no gateway, nunca no navegador.
+# Turnstile permanece somente para integrações de feedback legadas.
 NEXT_PUBLIC_TURNSTILE_SITE_KEY=
 TURNSTILE_SECRET_KEY=
 ```
 
 > ⚠️ `ADMIN_SESSION_SECRET` faltando = hard-fail: toda rota autenticada
-> retorna 500. Site-key preenchida sem a secret = configuração quebrada:
-> TODO login toma 403 (fail-closed).
+> retorna 500. Login, cadastro e recuperação exigem o desafio nativo;
+> não dependem de chaves Turnstile e não têm modo de bypass.
 
 ## 📁 Estrutura
 
@@ -68,7 +64,8 @@ webservice/
 ├── src/
 │   ├── app/
 │   │   ├── (protected)/dashboard/  # painel (gate client + middleware)
-│   │   ├── sign-in/                # login com Turnstile + TOTP
+│   │   ├── sign-in/                # login com desafio nativo + TOTP
+│   │   ├── recover-password/       # recuperação autorizada pelo TOTP mestre
 │   │   ├── api/
 │   │   │   ├── auth/               # login-step1/step2 (2FA), register, session, totp/* (enroll/confirm/disable/status)
 │   │   │   ├── feedback/           # GET/PATCH via gateway; POST direto (Frente 3 pendente), export
@@ -96,8 +93,8 @@ webservice/
 - **Login em dois passos (D-WS4)**: cada operador ativa o 2FA da própria
   conta na aba Segurança (QR no Google Authenticator). O login então exige
   senha + TOTP, ou um código de recuperação de uso único. O TOTP mestre do
-  env segue valendo apenas para autorizar novos cadastros.
-- **Login endurecido**: Turnstile, sessão HMAC timing-safe, rate limit por
+  gateway autoriza novos cadastros e recuperação de senha.
+- **Login endurecido**: desafio visual nativo, sessão HMAC timing-safe, rate limit por
   IP e propagação de logout entre abas (BroadcastChannel).
 - **Aba Métricas (D-WS1)**: usuários ativos, opt-in de notificações,
   distribuição de streak/nível e features mais usadas — tudo aggregate-only.
@@ -109,6 +106,36 @@ webservice/
 SQL 100% parametrizado · bcrypt custo 12 · HMAC com `timingSafeEqual` ·
 CSP (sem `unsafe-eval`) · headers HSTS/X-Frame/CORP · rate limit por rota ·
 CSV com escape de injeção de fórmula (`=`, `+`, `-`, `@`).
+
+## Recuperação, desafio nativo e publicação coordenada
+
+Publicar primeiro o gateway com a migração `028_admin_auth_security.sql`, depois este portal.
+Os endpoints novos usam o mesmo `SERVICE_TOKEN` já configurado nas duas aplicações.
+O `ADMIN_TOTP_SECRET` permanece exclusivamente no gateway. Nenhum segredo novo é necessário.
+O login alternativo via `ADMIN_EMAIL`/`ADMIN_PASSWORD` foi removido: o operador precisa existir
+em `admin_users`. Confirmar essa condição antes da publicação.
+
+O link **Esqueci minha senha** recebe e-mail, nova senha e código mestre. O código mestre
+é de uso único entre cadastro e recuperação, com limite global de cinco tentativas por minuto.
+A senha é armazenada com bcrypt; a recuperação preserva o 2FA pessoal e incrementa
+`session_version`. Toda rota autenticada consulta essa versão no gateway, recusando sessões
+anteriores e falhando fechada quando o gateway está indisponível.
+
+O desafio de encaixe entrega imagens PNG, dura dois minutos e aceita uma tentativa.
+O servidor vincula o desafio ao cookie HttpOnly e à finalidade. Respostas erradas também
+consomem o desafio; o banco compartilha esse estado entre instâncias. O controle funciona
+com mouse, toque e setas do teclado, mas ainda exige percepção visual. O desafio dificulta
+automação simples; não equivale à análise de risco e detecção de fraude de uma exchange.
+Os limites no gateway e o TOTP continuam sendo camadas essenciais.
+
+O painel de preços permite filtrar itens MELI, manuais e pendentes, consultar média/faixa,
+amostras e atualização, e substituir o preço de qualquer item. O valor manual passa a
+valer como média, mínimo e máximo e é preservado nas próximas coletas automáticas.
+
+Validação local: `npm test`, `npm run lint` e `npm run build`.
+Os testes usam credenciais fictícias; não acessam produção. Após publicar, validar com
+uma conta de homologação: vínculo do QR, login com 2FA, recuperação, recusa da sessão
+antiga e persistência de um preço manual após coleta MELI.
 
 ## 🔧 Dívidas quitadas (28/09/2026 — branch `fix/ws01-ws05-*`)
 

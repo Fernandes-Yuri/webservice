@@ -10,7 +10,7 @@ function unauthorized() {
 // D-WS1: antes lia a tabela 'blocked_ips' (cópia divergente); agora lê
 // 'security_blocked_ips' — a mesma que o middleware do gateway bloqueia.
 export async function GET(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
   try {
     const res = await listBlockedIps(200)
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
 // o middleware do gateway usa security_blocked_ips — sincronia fica como
 // pendência de D-WS2. Por isso o aviso abaixo é explícito na resposta.
 export async function POST(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
   const body = await request.json().catch(() => null)
   const ip = typeof body?.ip === 'string' ? body.ip.trim() : ''
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
   const ip = new URL(request.url).searchParams.get('ip')?.trim()
   if (!ip) {

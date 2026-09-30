@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
     // sessão de quem realmente executou a exclusão (trilha de auditoria real).
     let adminEmail = 'system@bragasaude.app'
 
-    const session = verifyAdminSessionToken(authHeader)
+    const session = await verifyAdminSessionToken(authHeader)
     if (session.valid) {
       // Admin autenticado: o userId a excluir vem do corpo da requisição.
       if (session.email) adminEmail = session.email

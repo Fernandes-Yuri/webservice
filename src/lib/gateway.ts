@@ -10,6 +10,8 @@
  * Ele vive apenas no servidor (Render) e só trafega na chamada server→gateway.
  */
 
+import crypto from 'crypto'
+
 /** URL base do gateway. Default de produção; override por env para homelab. */
 const GATEWAY_BASE_URL =
   process.env.GATEWAY_BASE_URL || 'https://api.bragasaude.online'
@@ -27,6 +29,14 @@ const INTERNAL_BYPASS_TOKEN = process.env.INTERNAL_BYPASS_TOKEN || ''
 
 /** Timeout: o gateway responde rápido; travar o portal não é opção. */
 const FETCH_TIMEOUT_MS = 8000
+
+/** Identidade da sessão já validada no portal; vinculada à rota por 45s. */
+function identityHeaders(email: string, path: string): Record<string, string> {
+  if (!SERVICE_TOKEN) throw new Error('Serviço indisponível.')
+  const payload = Buffer.from(JSON.stringify({ email, path, exp: Math.floor(Date.now() / 1000) + 45 })).toString('base64url')
+  const signature = crypto.createHmac('sha256', SERVICE_TOKEN).update(payload).digest('hex')
+  return { 'X-Admin-Identity': `${payload}.${signature}` }
+}
 
 export interface FeedbackItem {
   id: string
@@ -247,6 +257,7 @@ export interface AdminLoginResult {
   email: string
   role: string
   totp_enabled: boolean
+  session_version: number
 }
 
 export async function adminLogin(
@@ -322,11 +333,43 @@ export interface TotpDisableResult {
   message: string
 }
 
+export async function totpConfirm(email: string, totpCode: string): Promise<{ success: boolean; recoveryCodes: string[] }> {
+  const path = '/api/admin/totp/confirm'
+  return gatewayFetch(path, {
+    method: 'POST', headers: identityHeaders(email, path),
+    body: JSON.stringify({ email, totpCode }), cache: 'no-store',
+  })
+}
+
 export interface LoginStep2Result {
   id: string
   email: string
   name: string
   role: string
+  session_version: number
+}
+
+export async function adminSessionValid(email: string, version: number): Promise<boolean> {
+  const path = '/api/admin/session-check'
+  const result = await gatewayFetch<{ valid: boolean }>(path, {
+    method: 'POST', headers: identityHeaders(email, path),
+    body: JSON.stringify({ email, version }), cache: 'no-store',
+  })
+  return result.valid === true
+}
+
+export async function resetAdminPassword(email: string, password: string, code: string): Promise<{ success: boolean; message: string }> {
+  return gatewayFetch('/api/admin/password-reset', {
+    method: 'POST', body: JSON.stringify({ email, password, master_totp_code: code }), cache: 'no-store',
+  })
+}
+
+export async function nativeChallenge(action: 'create' | 'verify', payload: {
+  id: string; binding: string; purpose: string; answer: number
+}): Promise<{ success: boolean }> {
+  return gatewayFetch(`/api/admin/challenge/${action}`, {
+    method: 'POST', body: JSON.stringify(payload), cache: 'no-store',
+  })
 }
 
 /**
@@ -365,6 +408,7 @@ export async function totpEnroll(
       '/api/admin/totp/enroll',
       {
         method: 'POST',
+        headers: identityHeaders(email, '/api/admin/totp/enroll'),
         body: JSON.stringify({ email }),
       }
     )
@@ -378,10 +422,11 @@ export async function totpEnroll(
 /**
  * Retorna status TOTP da conta logada (enabled + recovery codes restantes).
  */
-export async function totpStatus(): Promise<TotpStatusResult | null> {
+export async function totpStatus(email: string): Promise<TotpStatusResult | null> {
   try {
     const res = await gatewayFetch<{ success: boolean; enabled: boolean; recoveryLeft: number }>(
-      '/api/admin/totp/status'
+      '/api/admin/totp/status',
+      { headers: identityHeaders(email, '/api/admin/totp/status'), cache: 'no-store' }
     )
     if (!res?.success) return null
     return { success: true, enabled: res.enabled, recoveryLeft: res.recoveryLeft }
@@ -402,6 +447,7 @@ export async function totpDisable(
       '/api/admin/totp/disable',
       {
         method: 'POST',
+        headers: identityHeaders(email, '/api/admin/totp/disable'),
         body: JSON.stringify({ email, totpCode }),
       }
     )

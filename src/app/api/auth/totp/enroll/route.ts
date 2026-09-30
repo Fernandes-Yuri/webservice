@@ -10,16 +10,15 @@ import QRCode from 'qrcode'
  * POST /api/auth/totp/enroll   (requere sessao admin)
  *
  * Guarda o segredo como PENDENTE: o 2FA so ativa depois de confirmar um
- * codigo em /confirm. Re-emitir o QR substitui o segredo anterior — por
- * isso zera totp_enabled e obriga a re-confirmar (nao da pra ficar com
- * dois segredos validos ao mesmo tempo).
+ * codigo em /confirm. Reemitir um QR só é permitido sem 2FA ativo;
+ * vínculos ativos exigem desativação autorizada antes da substituição.
  *
  * Migrado para gateway (T-08): o pool.query() foi substituido por chamada
  * ao gateway via gatewayFetch. O QR code continua sendo gerado localmente.
  */
 export async function POST(request: Request) {
   try {
-    const verification = verifyAdminSessionToken(request.headers.get('authorization'))
+    const verification = await verifyAdminSessionToken(request.headers.get('authorization'))
     if (!verification.valid || !verification.email) {
       return NextResponse.json({ success: false, message: 'Não autorizado.' }, { status: 401 })
     }

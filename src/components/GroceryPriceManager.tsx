@@ -43,7 +43,7 @@ export default function GroceryPriceManager() {
     setLoading(true)
     setError(null)
     try {
-      const token = typeof window !== 'undefined' ? sessionStorage.getItem('admin_token') : null
+      const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
       const res = await fetch('/api/admin/grocery-prices', {
         headers: {
           Authorization: token ? `Bearer ${token}` : '',
@@ -56,7 +56,7 @@ export default function GroceryPriceManager() {
       if (data.success && Array.isArray(data.data)) {
         setItems(data.data)
       } else {
-        setItems([])
+        throw new Error('O servidor não retornou um catálogo válido.')
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Falha na conexão com o servidor')
@@ -66,22 +66,24 @@ export default function GroceryPriceManager() {
   }
 
   useEffect(() => {
-    fetchItems()
+    const timer = setTimeout(() => { void fetchItems() }, 0)
+    return () => clearTimeout(timer)
   }, [])
 
   const handleSavePrice = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editingItem) return
 
-    const priceNum = parseFloat(priceInput.replace(',', '.'))
-    if (isNaN(priceNum) || priceNum <= 0) {
+    const normalized = priceInput.trim().replace(',', '.')
+    const priceNum = Number(normalized)
+    if (!/^\d+(\.\d{1,2})?$/.test(normalized) || !Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 99999999.99) {
       alert('Informe um valor válido em Reais maior que zero.')
       return
     }
 
     setSaving(true)
     try {
-      const token = typeof window !== 'undefined' ? sessionStorage.getItem('admin_token') : null
+      const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
       const res = await fetch('/api/admin/grocery-prices', {
         method: 'PUT',
         headers: {
@@ -94,7 +96,8 @@ export default function GroceryPriceManager() {
         }),
       })
 
-      if (!res.ok) {
+      const result = await res.json()
+      if (!res.ok || !result.success || !result.data?.success) {
         throw new Error(`Erro ${res.status}: falha ao atualizar preço`)
       }
 
@@ -119,6 +122,7 @@ export default function GroceryPriceManager() {
       )
       setEditingItem(null)
       setPriceInput('')
+      await fetchItems()
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Erro ao salvar preço')
     } finally {
@@ -316,6 +320,8 @@ export default function GroceryPriceManager() {
                   <th className="px-5 py-3.5">Preço Médio</th>
                   <th className="px-5 py-3.5">Faixa (Mín / Máx)</th>
                   <th className="px-5 py-3.5">Origem</th>
+                  <th className="px-5 py-3.5">Amostras MELI</th>
+                  <th className="px-5 py-3.5">Última atualização</th>
                   <th className="px-5 py-3.5">Status</th>
                   <th className="px-5 py-3.5 text-right">Ação</th>
                 </tr>
@@ -367,6 +373,8 @@ export default function GroceryPriceManager() {
                           </span>
                         )}
                       </td>
+                      <td className="px-5 py-4 text-xs text-slate-600">{item.results_count ?? 0}</td>
+                      <td className="px-5 py-4 text-xs text-slate-600">{item.updated_at ? new Date(item.updated_at).toLocaleString('pt-BR') : 'Ainda não atualizado'}</td>
                       <td className="px-5 py-4">
                         {item.needs_manual || !hasPrice ? (
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 border border-amber-200">
@@ -438,7 +446,7 @@ export default function GroceryPriceManager() {
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  Este valor será salvo como referência manual e marcará a pendência como resolvida.
+                  Este valor substitui a média, o mínimo e o máximo de referência do item. Atualizações automáticas do Mercado Livre preservam o valor manual.
                 </p>
               </div>
 

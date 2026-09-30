@@ -7,7 +7,7 @@ function unauthorized() {
 }
 
 export async function GET(request: Request) {
-  const admin = verifyAdminSessionToken(request.headers.get('authorization'))
+  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
 
   try {

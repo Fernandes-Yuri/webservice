@@ -4,7 +4,7 @@ import { generateAdminSessionToken } from '@/lib/adminAuth'
 
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isIpBlocked, recordHit } from '@/lib/security'
-import { verifyTurnstile, turnstileFail } from '@/lib/turnstile'
+import { verifyNativeChallenge, challengeFailure } from '@/lib/native-antibot'
 import { adminRegister } from '@/lib/gateway'
 
 export async function POST(request: Request) {
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: 'Payload inválido.' }, { status: 400 })
     }
 
-    const { name, email, password, masterTotpCode, turnstileToken } = body
+    const { name, email, password, masterTotpCode, antiBot } = body
 
     // 1. Validações básicas de formato
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: 'Informe um endereço de e-mail válido.' }, { status: 400 })
     }
 
-    if (!password || typeof password !== 'string' || password.length < 8) {
+    if (!password || typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
       return NextResponse.json({ success: false, message: 'A senha deve ter no mínimo 8 caracteres.' }, { status: 400 })
     }
 
@@ -50,9 +50,8 @@ export async function POST(request: Request) {
       }, { status: 400 })
     }
 
-    const ipForTs = getClientIp(request)
-    if (!await verifyTurnstile(turnstileToken, ipForTs)) {
-      return NextResponse.json(turnstileFail(), { status: 403 })
+    if (!await verifyNativeChallenge(antiBot, 'register')) {
+      return NextResponse.json(challengeFailure, { status: 403 })
     }
 
     // O cadastro acontece no gateway (doc 12): ele valida o TOTP MASTER

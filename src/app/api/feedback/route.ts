@@ -98,7 +98,7 @@ export async function readFeedbacks(): Promise<FeedbackRecord[]> {
 export async function GET(request: Request) {
   try {
     const authHeader = request.headers.get('authorization')
-    const adminSession = verifyAdminSessionToken(authHeader)
+    const adminSession = await verifyAdminSessionToken(authHeader)
     if (!adminSession.valid) {
       return Response.json({ success: false, message: 'Acesso não autorizado ao painel.' }, { status: 401 })
     }
@@ -396,7 +396,7 @@ function computeStats(items: FeedbackRecord[]) {
 export async function PATCH(request: Request) {
   try {
     const authHeader = request.headers.get('authorization')
-    const adminSession = verifyAdminSessionToken(authHeader)
+    const adminSession = await verifyAdminSessionToken(authHeader)
     if (!adminSession.valid) {
       return Response.json({ success: false, message: 'Acesso não autorizado.' }, { status: 401 })
     }
