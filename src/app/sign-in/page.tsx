@@ -56,6 +56,9 @@ export default function SignInPage() {
   const [loading, setLoading] = useState(false)
   const [antiBot, setAntiBot] = useState<ChallengeAnswer | null>(null)
   const [challengeKey, setChallengeKey] = useState(0)
+  // O desafio só é disparado depois que o operador começa a preencher
+  // e-mail ou senha — nunca junto com o formulário ainda vazio.
+  const [challengeArmed, setChallengeArmed] = useState(false)
   // D-WS4: login em dois passos (senha -> TOTP da conta / codigo de recuperacao)
   const [loginStep, setLoginStep] = useState<'password' | 'totp'>('password')
   const [totpLoginCode, setTotpLoginCode] = useState('')
@@ -137,13 +140,15 @@ export default function SignInPage() {
 
     setLoading(true)
     try {
+      // Passo 2 não pede desafio de novo: o passo 1 já validou a senha com
+      // o antirrobô; aqui a proteção é o rate limit por IP e por conta.
       const res = await fetch('/api/auth/login-step2', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           useRecovery
-            ? { email, password, recoveryCode: recoveryCode.trim(), antiBot }
-            : { email, password, totpCode: digits, antiBot }
+            ? { email, password, recoveryCode: recoveryCode.trim() }
+            : { email, password, totpCode: digits }
         )
       })
       const data = await res.json()
@@ -363,11 +368,9 @@ export default function SignInPage() {
                   : 'Sem acesso ao autenticador? Usar um código de recuperação'}
               </button>
 
-              <NativeChallenge key={`login-second-factor-${challengeKey}`} purpose="login" resetKey={challengeKey} onAnswer={setAntiBot} />
-
               <button
                 type="submit"
-                disabled={loading || !antiBot || (useRecovery ? !recoveryCode.trim() : totpLoginCode.length !== 6)}
+                disabled={loading || (useRecovery ? !recoveryCode.trim() : totpLoginCode.length !== 6)}
                 className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-white font-semibold rounded-xl transition shadow-sm disabled:opacity-50 text-sm cursor-pointer mt-2"
                 style={{ background: loading ? '#007a60' : '#00A884' }}
               >
@@ -395,7 +398,7 @@ export default function SignInPage() {
                     type="email"
                     id="login-email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { setEmail(e.target.value); if (e.target.value) setChallengeArmed(true) }}
                     required
                     autoComplete="email"
                     className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm transition"
@@ -415,7 +418,7 @@ export default function SignInPage() {
                     type="password"
                     id="login-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setPassword(e.target.value); if (e.target.value) setChallengeArmed(true) }}
                     required
                     autoComplete="current-password"
                     className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm transition"
@@ -426,7 +429,7 @@ export default function SignInPage() {
                 </div>
               </div>
 
-              <NativeChallenge key={`${mode}-${challengeKey}`} purpose={mode} resetKey={challengeKey} onAnswer={setAntiBot} />
+              {challengeArmed && <NativeChallenge key={`${mode}-${challengeKey}`} purpose={mode} resetKey={challengeKey} onAnswer={setAntiBot} />}
 
               <button
                 type="submit"
@@ -479,7 +482,7 @@ export default function SignInPage() {
                     type="email"
                     id="reg-email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { setEmail(e.target.value); if (e.target.value) setChallengeArmed(true) }}
                     required
                     autoComplete="email"
                     className="w-full pl-10 pr-3.5 py-2.5 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 text-gray-900 text-sm"
@@ -499,7 +502,7 @@ export default function SignInPage() {
                     type="password"
                     id="reg-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setPassword(e.target.value); if (e.target.value) setChallengeArmed(true) }}
                     required
                     minLength={8}
                     autoComplete="new-password"
@@ -543,7 +546,7 @@ export default function SignInPage() {
                 />
               </div>
 
-              <NativeChallenge key={`${mode}-${challengeKey}`} purpose={mode} resetKey={challengeKey} onAnswer={setAntiBot} />
+              {challengeArmed && <NativeChallenge key={`${mode}-${challengeKey}`} purpose={mode} resetKey={challengeKey} onAnswer={setAntiBot} />}
 
               <button
                 type="submit"

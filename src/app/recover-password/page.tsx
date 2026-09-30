@@ -11,6 +11,7 @@ export default function RecoverPasswordPage() {
   const [code, setCode] = useState('')
   const [antiBot, setAntiBot] = useState<ChallengeAnswer | null>(null)
   const [resetKey, setResetKey] = useState(0)
+  const [challengeArmed, setChallengeArmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -38,11 +39,11 @@ export default function RecoverPasswordPage() {
       <p className="text-sm text-slate-600">A recuperação exige autorização do administrador mestre, com o mesmo autenticador usado para criar contas. O segundo fator pessoal permanece ativo.</p>
       {success ? <p role="status" className="rounded-xl bg-emerald-50 p-4 text-emerald-900">{success}</p> :
         <form onSubmit={submit} className="space-y-4">
-          <label className="block text-sm">E-mail da conta<input type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} className={inputClass} /></label>
-          <label className="block text-sm">Nova senha<input type="password" autoComplete="new-password" minLength={8} required value={password} onChange={e => setPassword(e.target.value)} className={inputClass} /></label>
+          <label className="block text-sm">E-mail da conta<input type="email" autoComplete="username" required value={email} onChange={e => { setEmail(e.target.value); if (e.target.value) setChallengeArmed(true) }} className={inputClass} /></label>
+          <label className="block text-sm">Nova senha<input type="password" autoComplete="new-password" minLength={8} required value={password} onChange={e => { setPassword(e.target.value); if (e.target.value) setChallengeArmed(true) }} className={inputClass} /></label>
           <label className="block text-sm">Confirmar nova senha<input type="password" autoComplete="new-password" minLength={8} required value={confirmation} onChange={e => setConfirmation(e.target.value)} className={inputClass} /></label>
           <label className="block text-sm">Código do autenticador mestre<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} className={inputClass} /></label>
-          <NativeChallenge key={resetKey} purpose="reset" resetKey={resetKey} onAnswer={setAntiBot} />
+          {challengeArmed && <NativeChallenge key={resetKey} purpose="reset" resetKey={resetKey} onAnswer={setAntiBot} />}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <button disabled={busy || !antiBot} className="w-full rounded-xl bg-emerald-700 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Validando...' : 'Autorizar nova senha'}</button>
         </form>}

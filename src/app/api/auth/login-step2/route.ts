@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/api-utils'
 import { generateAdminSessionToken } from '@/lib/adminAuth'
 import { loginStep2 } from '@/lib/gateway'
-import { verifyNativeChallenge, challengeFailure } from '@/lib/native-antibot'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 
 /**
@@ -14,6 +13,9 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
  * Reautentica a senha (o primeiro passo nao emitiu token algum) e valida o
  * segundo fator: o TOTP da conta OU um codigo de recuperacao de uso unico.
  * So entao o token de sessao e emitido.
+ *
+ * O desafio antirrobo e cobrado apenas no passo 1; aqui a protecao e o
+ * rate limit por IP (5/min) somado ao limite por conta no gateway.
  *
  * Migrado para gateway (T-08): o pool.query() foi substituido por chamada
  * ao gateway via gatewayFetch.
@@ -28,11 +30,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: 'Payload inválido.' }, { status: 400 })
     }
 
-    const { email, password, totpCode, recoveryCode, antiBot } = body
-
-    if (!await verifyNativeChallenge(antiBot, 'login')) {
-      return NextResponse.json(challengeFailure, { status: 403 })
-    }
+    const { email, password, totpCode, recoveryCode } = body
 
     if (!email || !password) {
       return NextResponse.json({ success: false, message: 'E-mail e senha são obrigatórios.' }, { status: 400 })

@@ -102,3 +102,17 @@ test('preços rejeitam entrada parcial e aceitam valor decimal', async () => {
   assert.equal(response.status, 200)
   assert.equal(saved, 8.50)
 })
+
+test('segundo passo do login não cobra um novo desafio antirrobô', async () => {
+  let challengeConsulted = false
+  const route = load('src/app/api/auth/login-step2/route.ts', {
+    '@/lib/api-utils': { getErrorMessage: () => 'erro' },
+    '@/lib/adminAuth': { generateAdminSessionToken: () => 'token-ficticio' },
+    '@/lib/gateway': { loginStep2: async () => null },
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+    '@/lib/native-antibot': { verifyNativeChallenge: async () => { challengeConsulted = true; return false }, challengeFailure: { success: false } },
+  })
+  const response = await route.POST(new Request('http://localhost/api/auth/login-step2', { method: 'POST', body: JSON.stringify({ email: 'a@example.test', password: 'senha-segura', totpCode: '123456' }) }))
+  assert.equal(response.status, 401)
+  assert.equal(challengeConsulted, false)
+})
