@@ -22,7 +22,9 @@ export async function POST(request: Request) {
     const cookie = current && /^[a-f0-9]{64}$/.test(current) ? current : crypto.randomBytes(32).toString('hex')
     const binding = crypto.createHash('sha256').update(cookie).digest('hex')
     const id = crypto.randomBytes(16).toString('hex')
-    const answer = crypto.randomInt(70, 261)
+    // Faixa 70–239: o fim do slider (260) e o inicio (0) nunca sao resposta
+    // valida — com a tolerancia de 92% o erro minimo nas extremidades e 21px.
+    const answer = crypto.randomInt(70, 240)
     const y = crypto.randomInt(30, 100)
     // Somente pixels saem do servidor; o destino não é enviado em JSON/SVG.
     const circles = Array.from({ length: 70 }, () => `<circle cx="${crypto.randomInt(320)}" cy="${crypto.randomInt(160)}" r="${crypto.randomInt(8, 40)}" fill="hsl(${crypto.randomInt(360)},45%,55%)" opacity=".65"/>`).join('')

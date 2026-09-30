@@ -364,9 +364,9 @@ export async function resetAdminPassword(email: string, password: string, code: 
   })
 }
 
-export async function nativeChallenge(action: 'create' | 'verify', payload: {
+export async function nativeChallenge(action: 'create' | 'check' | 'verify', payload: {
   id: string; binding: string; purpose: string; answer: number
-}): Promise<{ success: boolean }> {
+}): Promise<{ success: boolean; precision?: number }> {
   return gatewayFetch(`/api/admin/challenge/${action}`, {
     method: 'POST', body: JSON.stringify(payload), cache: 'no-store',
   })
