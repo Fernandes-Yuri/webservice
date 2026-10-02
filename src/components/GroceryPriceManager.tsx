@@ -14,17 +14,7 @@ import {
   X
 } from 'lucide-react'
 
-interface GroceryItem {
-  food_name: string
-  search_term: string
-  price_avg: number | null
-  price_min: number | null
-  price_max: number | null
-  source: 'meli' | 'manual'
-  results_count: number
-  updated_at: string
-  needs_manual: boolean
-}
+import type { GroceryPriceItem as GroceryItem } from '@/lib/gateway'
 
 /** Formata em Real no padrão pt-BR (vírgula decimal), ex.: R$ 7,50. */
 const fmtBRL = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`
@@ -34,7 +24,7 @@ export default function GroceryPriceManager() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<'all' | 'missing' | 'manual' | 'meli'>('all')
+  const [filter, setFilter] = useState<'all' | 'missing' | 'manual' | 'reference' | 'meli'>('all')
 
   // Estado do modal de edição manual
   const [editingItem, setEditingItem] = useState<GroceryItem | null>(null)
@@ -137,8 +127,11 @@ export default function GroceryPriceManager() {
     const total = items.length
     const missing = items.filter((i) => i.needs_manual || i.price_avg === null).length
     const manual = items.filter((i) => i.source === 'manual').length
+    const reference = items.filter(
+      (i) => (i.source === 'referencia_nacional' || (i.source !== 'manual' && i.source !== 'meli')) && i.price_avg !== null
+    ).length
     const meli = items.filter((i) => i.source === 'meli' && i.price_avg !== null).length
-    return { total, missing, manual, meli }
+    return { total, missing, manual, reference, meli }
   }, [items])
 
   const filteredItems = useMemo(() => {
@@ -151,6 +144,9 @@ export default function GroceryPriceManager() {
 
       if (filter === 'missing') return item.needs_manual || item.price_avg === null
       if (filter === 'manual') return item.source === 'manual'
+      if (filter === 'reference') {
+        return (item.source === 'referencia_nacional' || (item.source !== 'manual' && item.source !== 'meli')) && item.price_avg !== null
+      }
       if (filter === 'meli') return item.source === 'meli' && item.price_avg !== null
       return true
     })
@@ -266,6 +262,10 @@ export default function GroceryPriceManager() {
             }`}
           >
             Mercado Livre ({stats.meli})
+          </button>
+          <button onClick={() => setFilter('reference')}
+            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${filter === 'reference' ? 'bg-[#00A884] text-white' : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
+            Referência nacional ({stats.reference})
           </button>
           <button
             onClick={() => setFilter('manual')}
@@ -392,10 +392,12 @@ export default function GroceryPriceManager() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-200/80">
                             Manual
                           </span>
-                        ) : hasPrice ? (
+                        ) : hasPrice && item.source === 'meli' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 border border-blue-200/80">
                             Mercado Livre
                           </span>
+                        ) : hasPrice ? (
+                          <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">Referência nacional</span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
                             Pendente
