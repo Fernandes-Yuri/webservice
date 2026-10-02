@@ -52,6 +52,7 @@ export interface FeedbackItem {
   status: string
   createdAt: string
   repliesCount: number
+  screenshotBase64?: string | null
 }
 
 export interface FeedbackListResponse {
@@ -206,6 +207,7 @@ export async function replyFeedback(
 // ---- Feedback (app mobile / PWA) -----------------------------------
 
 export interface CreateFeedbackPayload {
+  id: string
   userId: string | null
   userEmail: string | null
   userName: string | null
@@ -222,13 +224,33 @@ export interface CreateFeedbackPayload {
 }
 
 /** POST /api/sync/feedback — cria feedback no gateway (D-WS1/T-13). */
-export async function createFeedback(
-  payload: CreateFeedbackPayload
-): Promise<{ success: boolean; id: string }> {
-  return gatewayFetch<{ success: boolean; id: string }>(
-    '/api/sync/feedback',
-    { method: 'POST', body: JSON.stringify(payload) }
+export async function createFeedback(payload: CreateFeedbackPayload, idToken: string): Promise<{ success: boolean; id: string }> {
+  const result = await gatewayFetch<{ status: string; persisted: boolean; id: string }>(
+    '/api/sync/feedback', { method: 'POST', body: JSON.stringify(payload), headers: { Authorization: `Bearer ${idToken}` } }
   )
+  if (result.status !== 'success' || result.persisted !== true || result.id !== payload.id) throw new Error('Gateway não confirmou a persistência do feedback.')
+  return { success: true, id: result.id }
+}
+
+export interface DeleteUserDataResult {
+  success: boolean
+  deleted: boolean
+  user_id: string
+  storageCleanupPending: boolean
+}
+export async function deleteUserData(userId: string, email: string): Promise<DeleteUserDataResult> {
+  const path = '/api/admin/delete-user-data'
+  return gatewayFetch(path, { method: 'POST', body: JSON.stringify({ userId }), headers: identityHeaders(email, path) })
+}
+export async function blockIp(ip: string, reason: string, minutes = 1440): Promise<void> {
+  await gatewayFetch('/api/admin/blocked-ips', { method: 'POST', body: JSON.stringify({ ip, reason, minutes }) })
+}
+export async function unblockIp(ip: string): Promise<void> {
+  await gatewayFetch(`/api/admin/blocked-ips/${encodeURIComponent(ip)}`, { method: 'DELETE' })
+}
+export async function checkBlockedIp(ip: string): Promise<boolean> {
+  const result = await gatewayFetch<{ blocked: boolean }>(`/api/admin/blocked-ips/check?ip=${encodeURIComponent(ip)}`)
+  return result.blocked === true
 }
 
 // ---- IPs bloqueados ----------------------------------------------------
@@ -492,7 +514,7 @@ export interface GroceryPriceItem {
   price_avg: number | null
   price_min: number | null
   price_max: number | null
-  source: 'meli' | 'manual'
+  source: string
   results_count: number
   updated_at: string
   needs_manual: boolean

@@ -36,8 +36,7 @@ npm run dev                         # http://localhost:3000
 
 ## ⚙️ Configuração
 
-Veja `.env.local.example` (desenvolvimento) e `.env.production.example`
-(produção). Obrigatórias:
+Configure as variáveis no ambiente de desenvolvimento ou de hospedagem. Obrigatórias:
 
 ```env
 # D-WS1: credencial do portal para o Gateway API (escopo reduzido).
@@ -45,7 +44,6 @@ Veja `.env.local.example` (desenvolvimento) e `.env.production.example`
 SERVICE_TOKEN=
 GATEWAY_BASE_URL=https://api.bragasaude.online   # override p/ homelab
 
-DATABASE_URL=postgresql://user:password@host:5432/bragasaude?sslmode=require
 ADMIN_SESSION_SECRET=               # >= 32 chars; openssl rand -base64 48
 # ADMIN_TOTP_SECRET é configurado no gateway, nunca no navegador.
 # Turnstile permanece somente para integrações de feedback legadas.
@@ -146,3 +144,12 @@ antiga e persistência de um preço manual após coleta MELI.
 | **D-WS03** | Filtro "Alta prioridade" funcional. A coluna prioridade era sempre "Normal" (o gateway não envia a flag); agora ela é derivada com o mesmo `checkCriticalRisk` do POST. O select `priority=high` lê a base completa e pagina localmente, como o `/export` já fazia. |
 | **D-WS04** | `src/lib/league-engine.ts` removido — 123 linhas sem nenhum importador. A Liga foi desativada por D61 e a rota `league/close-cycle` já tinha saído; o arquivo era órfão. |
 | **D-WS05** | `looksLikeRecoveryCode` removida — validação de formato exportada que nenhuma rota consumia (a verificação real é o bcrypt no `findRecoveryCodeIndex`). |
+
+
+### Acesso ao gateway e identificação do proxy
+
+O portal não possui conexão PostgreSQL. Exclusão de dados, bloqueios e leituras administrativas usam o gateway. A exclusão exige sessão administrativa válida; tokens legados de exclusão sem identidade não são aceitos. O envio de feedback exige token Firebase, UUID estável e confirmação de persistência pelo gateway. Capturas PNG/JPEG/WebP são limitadas a 1 MB.
+
+Antes de publicar, configure `PORTAL_TRUSTED_IP_HEADER` com o header sobrescrito pelo proxy (`cf-connecting-ip`, `x-forwarded-for` ou `x-real-ip`) e `PORTAL_PROXY_PROOF` com um segredo de pelo menos 32 caracteres. O proxy deve remover valores enviados pelo cliente e injetar `x-portal-proxy-proof`; restrinja a origem para impedir contorno do proxy. Sem prova válida, o IP é `unknown`, e os limites locais continuam ativos sem criar bans para um IP inventado. Esses valores pertencem somente ao ambiente do servidor e ao proxy.
+
+Publique primeiro os contratos e migrações correspondentes do gateway. A exclusão pode retornar `202` com `storageCleanupPending=true`: os registros foram excluídos, mas o expurgo de arquivos ainda será repetido pelo gateway. Bloqueios aceitam prazo de 1 a 43.200 minutos; bloqueios permanentes não são aceitos por esse contrato.
