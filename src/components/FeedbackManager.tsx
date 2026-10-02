@@ -223,8 +223,12 @@ export default function FeedbackManager() {
         body: JSON.stringify({ userId })
       })
       const data = await res.json()
-      if (data.success) {
-        window.alert(`Exclusão concluída: ${data.deletedTables?.length ?? 0} tabelas limpas.`)
+      if (data.deleted && data.storageCleanupPending) {
+        window.alert('Os registros foram excluídos. O expurgo dos arquivos está pendente e será repetido pelo gateway.')
+        setSelectedItem(null)
+        fetchFeedbacks()
+      } else if (data.success) {
+        window.alert('Exclusão dos registros e arquivos concluída pelo gateway.')
         setSelectedItem(null)
         fetchFeedbacks()
       } else {

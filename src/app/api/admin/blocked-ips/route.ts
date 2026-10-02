@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
+import { banIp, unbanIp } from '@/lib/security'
 import { listBlockedIps } from '@/lib/gateway'
 
 function unauthorized() {
@@ -37,39 +38,25 @@ export async function GET(request: Request) {
   }
 }
 
-// POST e DELETE continuam locais por enquanto: o gateway ainda não expõe
-// ban/unban de IP (só leitura). Banir pelo portal grava na tabela local;
-// o middleware do gateway usa security_blocked_ips — sincronia fica como
-// pendência de D-WS2. Por isso o aviso abaixo é explícito na resposta.
 export async function POST(request: Request) {
   const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
   const body = await request.json().catch(() => null)
   const ip = typeof body?.ip === 'string' ? body.ip.trim() : ''
-  if (!ip) {
-    return NextResponse.json({ success: false, message: 'IP obrigatório.' }, { status: 400 })
-  }
-  // Mantém o comportamento local de ban (security.ts grava em blocked_ips).
-  const { banIp } = await import('@/lib/security')
-  const minutes = body.minutes === null ? null : Math.max(1, Math.min(43200, Number(body.minutes) || 60))
-  await banIp(ip, typeof body.reason === 'string' ? body.reason : `ban manual por ${admin.email}`, minutes)
-  return NextResponse.json({
-    success: true,
-    message: `IP ${ip} bloqueado localmente. Sincronização com o gateway pendente (D-WS2).`,
-  })
+  const minutes = body?.minutes === undefined ? 1440 : body.minutes
+  if (!ip || !Number.isInteger(minutes) || minutes < 1 || minutes > 43200) return NextResponse.json({ success: false, message: 'IP e prazo entre 1 e 43200 minutos são obrigatórios.' }, { status: 400 })
+  try {
+    await banIp(ip, typeof body.reason === 'string' ? body.reason : `bloqueio manual por ${admin.email}`, minutes)
+    return NextResponse.json({ success: true, message: `IP ${ip} bloqueado no gateway por ${minutes} minutos.` })
+  } catch { return NextResponse.json({ success: false, message: 'Bloqueio não confirmado pelo gateway.' }, { status: 502 }) }
 }
-
 export async function DELETE(request: Request) {
   const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return unauthorized()
   const ip = new URL(request.url).searchParams.get('ip')?.trim()
-  if (!ip) {
-    return NextResponse.json({ success: false, message: 'IP obrigatório.' }, { status: 400 })
-  }
-  const { unbanIp } = await import('@/lib/security')
-  await unbanIp(ip)
-  return NextResponse.json({
-    success: true,
-    message: `IP ${ip} liberado localmente. Sincronização com o gateway pendente (D-WS2).`,
-  })
+  if (!ip) return NextResponse.json({ success: false, message: 'IP obrigatório.' }, { status: 400 })
+  try {
+    await unbanIp(ip)
+    return NextResponse.json({ success: true, message: `IP ${ip} liberado no gateway.` })
+  } catch { return NextResponse.json({ success: false, message: 'Desbloqueio não confirmado pelo gateway.' }, { status: 502 }) }
 }

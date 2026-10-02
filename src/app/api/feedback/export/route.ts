@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { readFeedbacks, FeedbackRecord } from '../route'
+import { readFeedbacks, type FeedbackRecord } from '@/lib/feedback'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
 import { getErrorMessage } from '@/lib/api-utils'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'

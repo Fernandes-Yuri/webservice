@@ -3,94 +3,13 @@ import {
   createFeedback,
   listFeedback,
   updateFeedbackStatus,
-  type FeedbackItem,
 } from '@/lib/gateway'
 import { verifyAdminSessionToken } from '@/lib/adminAuth'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isIpBlocked, recordHit } from '@/lib/security'
+import { readFeedbacks, itemToRecord, type FeedbackRecord } from '@/lib/feedback'
 
-/**
- * Rota de feedback — agora consumindo o Gateway API (D-WS1 / D50).
- *
- * O portal não toca mais no RDS: toda leitura e escrita passa pelo gateway
- * com SERVICE_TOKEN. A tabela 'feedbacks' (a do gateway, escrita pelo app)
- * é a fonte única; a 'feedback' (singular) era uma cópia divergente.
- */
-
-export interface FeedbackRecord {
-  id: string
-  userId?: string | null
-  userEmail?: string | null
-  userName?: string | null
-  category: string
-  title?: string | null
-  message: string
-  inputMethod?: string | null
-  appVersion?: string | null
-  deviceInfo?: string | null
-  screenshotBase64?: string | null
-  screenshotUrl?: string | null
-  status: string
-  isHighPriority?: boolean
-  riskReason?: string | null
-  createdAt: string
-  updatedAt?: string | null
-}
-
-/**
- * Mapeia um item do gateway para o formato que o painel/export consomem.
- *
- * D-WS03 (28/09/2026): a tabela 'feedbacks' do gateway não carrega a coluna
- * is_high_priority (só a 'feedback' singular tinha), então o painel exibia
- * TODA linha como "Normal" — inclusive relatos críticos. A prioridade é
- * derivada aqui reaplicando checkCriticalRisk, a MESMA regra que o POST
- * (linha ~209) usa ao gravar. Assim o critério do painel é idêntico ao que
- * originou a marcação, sem inventar regra nova.
- *
- * Obs: a tabela 'feedbacks' do gateway não carrega screenshot (só o
- * 'feedback' singular tinha). A Frente 3 (migration 014) pode adicionar
- * essa coluna; até lá exportamos null — o painel mostra "sem print".
- */
-function itemToRecord(item: FeedbackItem): FeedbackRecord {
-  const risk = checkCriticalRisk(item.message, item.title ?? null)
-  return {
-    id: item.id,
-    userId: item.userId,
-    userEmail: item.userEmail,
-    userName: item.userName,
-    category: item.category,
-    title: item.title,
-    message: item.message,
-    inputMethod: item.inputMethod,
-    appVersion: item.appVersion,
-    deviceInfo: item.deviceInfo,
-    screenshotBase64: null,
-    screenshotUrl: null,
-    status: item.status,
-    isHighPriority: risk.isHighPriority,
-    riskReason: risk.riskReason,
-    createdAt: item.createdAt,
-  }
-}
-
-/**
- * Lê todos os feedbacks via gateway — usado por /api/feedback/export.
- * Puxa em páginas até esgotar (o export quer a lista completa).
- */
-export async function readFeedbacks(): Promise<FeedbackRecord[]> {
-  const PAGE = 100
-  const out: FeedbackRecord[] = []
-  let page = 1
-  // Limite de segurança: 50 páginas = 5.000 itens. Acima disso, algo está
-  // errado (ou o produto tem um problema muito maior que um export).
-  for (let i = 0; i < 50; i++) {
-    const res = await listFeedback({ page, limit: PAGE })
-    out.push(...res.data.map(itemToRecord))
-    if (page >= res.pagination.totalPages) break
-    page++
-  }
-  return out
-}
+/** Leituras administrativas usam SERVICE_TOKEN; envios preservam o token Firebase do titular. */
 
 /**
  * GET /api/feedback — Lista feedbacks para o painel administrativo
@@ -116,7 +35,7 @@ export async function GET(request: Request) {
     // Quando acionado, lemos a base completa (mesmo padrão do /export) e
     // paginamos localmente, sobre a flag derivada em itemToRecord.
     if (priority === 'high') {
-      const all = await readFeedbacks()
+      const all = await readFeedbacks({ category, status, search })
       const filtered = all.filter((i) => i.isHighPriority)
       const start = (page - 1) * limit
       const paged = filtered.slice(start, start + limit)
@@ -183,102 +102,34 @@ const ALLOWED_CATEGORIES = new Set([
  */
 export async function POST(request: Request) {
   try {
+    const authorization = request.headers.get('authorization') || ''
+    if (!authorization.startsWith('Bearer ') || !authorization.slice(7).trim()) return Response.json({ success: false, message: 'Entre na sua conta para enviar o feedback.' }, { status: 401 })
     const ip = getClientIp(request)
-    if (await isIpBlocked(ip)) {
-      return Response.json({ success: false, message: 'Acesso bloqueado.' }, { status: 403 })
-    }
-    await recordHit(ip, '/api/feedback').catch(() => {})
-    const rateCheck = checkRateLimit(`feedback_${ip}`, 20, 60000)
-    if (!rateCheck.allowed) {
-      return Response.json({ success: false, message: 'Muitas tentativas. Aguarde 1 minuto.' }, { status: 429 })
-    }
-
+    if (await isIpBlocked(ip)) return Response.json({ success: false, message: 'Acesso bloqueado.' }, { status: 403 })
+    await recordHit(ip, '/api/feedback')
+    if (!checkRateLimit(`feedback:${ip}`, 20, 60000).allowed) return Response.json({ success: false, message: 'Aguarde antes de tentar novamente.' }, { status: 429 })
     const body = await request.json().catch(() => null)
-    if (!body) {
-      return Response.json({ success: false, message: 'Payload JSON inválido.' }, { status: 400 })
-    }
-
-    const {
-      userId, userEmail, userName,
-      category = 'sugestao', title, message,
-      inputMethod = 'text', appVersion = '1.2.0',
-      deviceInfo, screenshotBase64, screenshotUrl
-    } = body
-
-    if (!message || typeof message !== 'string' || message.trim().length === 0) {
-      return Response.json({ success: false, message: 'A mensagem não pode ser vazia.' }, { status: 400 })
-    }
-    if (message.length > 5000) {
-      return Response.json({ success: false, message: 'A mensagem excede o limite máximo de 5.000 caracteres.' }, { status: 400 })
-    }
-
-    const cleanCategory = typeof category === 'string' ? category.toLowerCase().trim() : 'sugestao'
-    const finalCategory = ALLOWED_CATEGORIES.has(cleanCategory) ? cleanCategory : 'sugestao'
-    const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 200) : null
-    const cleanUserId = typeof userId === 'string' ? userId.trim().slice(0, 128) : null
-    const cleanEmail = typeof userEmail === 'string' ? userEmail.trim().slice(0, 255) : null
-    const cleanName = typeof userName === 'string' ? userName.trim().slice(0, 255) : 'Usuário Braga Saúde'
-    const cleanInputMethod = typeof inputMethod === 'string' ? inputMethod.trim().slice(0, 30) : 'text'
-    const cleanAppVersion = typeof appVersion === 'string' ? appVersion.trim().slice(0, 20) : '1.2.0'
-    const cleanDeviceInfo = typeof deviceInfo === 'string' ? deviceInfo.trim().slice(0, 500) : null
-
-    let cleanScreenshot: string | null = null
-    if (screenshotBase64 && typeof screenshotBase64 === 'string') {
-      if (screenshotBase64.length > 400000) {
-        return Response.json({ success: false, message: 'A captura de tela excede o limite permitido (máx 300KB).' }, { status: 400 })
-      }
-      if (!screenshotBase64.startsWith('data:image/jpeg;base64,') &&
-          !screenshotBase64.startsWith('data:image/png;base64,') &&
-          !screenshotBase64.startsWith('data:image/webp;base64,')) {
-        return Response.json({ success: false, message: 'Formato de imagem inválido. Use JPEG, PNG ou WebP.' }, { status: 400 })
-      }
-      cleanScreenshot = screenshotBase64
-    }
-
-    const risk = checkCriticalRisk(message, cleanTitle)
-    // D-WS1/T-13: agora delega a criação ao gateway via POST /api/sync/feedback
+    if (!body || typeof body.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.id) || typeof body.userId !== 'string') return Response.json({ success: false, message: 'Identificador estável e conta são obrigatórios.' }, { status: 400 })
+    if (typeof body.message !== 'string' || !body.message.trim() || body.message.length > 1000) return Response.json({ success: false, message: 'A mensagem deve conter entre 1 e 1.000 caracteres.' }, { status: 400 })
+    if (body.screenshotUrl) return Response.json({ success: false, message: 'Envie a captura em base64; URLs externas não são aceitas.' }, { status: 422 })
+    if (body.screenshotBase64 && (typeof body.screenshotBase64 !== 'string' || body.screenshotBase64.length > 1400000)) return Response.json({ success: false, message: 'A captura deve ter até 1 MB.' }, { status: 422 })
+    const category = typeof body.category === 'string' ? body.category.toLowerCase().trim() : 'sugestao'
     const result = await createFeedback({
-      userId: cleanUserId,
-      userEmail: cleanEmail,
-      userName: cleanName,
-      category: finalCategory,
-      title: cleanTitle,
-      message: message.trim(),
-      inputMethod: cleanInputMethod,
-      appVersion: cleanAppVersion,
-      deviceInfo: cleanDeviceInfo,
-      screenshotBase64: cleanScreenshot,
-      screenshotUrl: typeof screenshotUrl === 'string' ? screenshotUrl.slice(0, 500) : null,
-      isHighPriority: risk.isHighPriority,
-      riskReason: risk.riskReason || null,
-    })
-
-    return Response.json({
-      success: true,
-      message: 'Feedback recebido com sucesso!',
-      id: result.id,
-    }, { status: 201 })
-  } catch (error: unknown) {
-    return Response.json({ success: false, message: getErrorMessage(error) }, { status: 500 })
+      id: body.id, userId: body.userId, userEmail: typeof body.userEmail === 'string' ? body.userEmail : null,
+      userName: typeof body.userName === 'string' ? body.userName : null,
+      category: ALLOWED_CATEGORIES.has(category) ? category : 'sugestao',
+      title: typeof body.title === 'string' ? body.title.trim().slice(0, 200) : null,
+      message: body.message.trim(), inputMethod: typeof body.inputMethod === 'string' ? body.inputMethod : 'text',
+      appVersion: typeof body.appVersion === 'string' ? body.appVersion : undefined,
+      deviceInfo: typeof body.deviceInfo === 'string' ? body.deviceInfo : null,
+      screenshotBase64: body.screenshotBase64 || null,
+    }, authorization.slice(7).trim())
+    return Response.json({ success: true, persisted: true, id: result.id, message: 'Feedback recebido com sucesso!' }, { status: 201 })
+  } catch (error) {
+    const message = getErrorMessage(error)
+    const status = Number(/Gateway (\d{3})/.exec(message)?.[1]) || 502
+    return Response.json({ success: false, message: message.slice(0, 180) }, { status })
   }
-}
-
-const CRITICAL_TERMS = [
-  'não abre', 'nao abre', 'zerou', 'travou', 'trava',
-  'perdi meus dados', 'perdi dados', 'emergência', 'emergencia',
-  'socorro', 'parou de funcionar', 'parou', 'erro grave',
-  'tela preta', 'tela branca', 'não funciona', 'nao funciona',
-  'queda', 'desmaiou'
-]
-
-function checkCriticalRisk(message: string, title?: string | null) {
-  const combined = `${title || ''} ${message}`.toLowerCase()
-  for (const term of CRITICAL_TERMS) {
-    if (combined.includes(term)) {
-      return { isHighPriority: true, riskReason: `Contém termo crítico: "${term}"` }
-    }
-  }
-  return { isHighPriority: false, riskReason: null }
 }
 
 // ---- D-WS02: Detecção de surto / recorrência (>= 3 relatos da mesma
