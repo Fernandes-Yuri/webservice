@@ -1,7 +1,7 @@
 name: Validar portal
 on:
   push:
-    branches: ['feat/recuperacao-totp-precos']
+    branches: ['master', 'feat/**', 'fix/**']
   pull_request:
     branches: [master]
 permissions:
@@ -18,4 +18,5 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run lint
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run build

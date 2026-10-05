@@ -81,7 +81,7 @@ function load(file, mocks = {}, fetchMock = global.fetch) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText
   const testModule = { exports: {} }
-  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, URL, console, setTimeout, clearTimeout, AbortController, fetch: fetchMock }
+  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, fetch: fetchMock }
   vm.runInNewContext(source, context, { filename })
   return testModule.exports
 }
@@ -225,4 +225,105 @@ test('check do desafio valida a tentativa e devolve a precisão', async () => {
     const resposta = await invalida.POST(new Request('http://localhost/api/auth/challenge/check', { method: 'POST', body: JSON.stringify(tentativa) }))
     assert.equal(resposta.status, 400)
   }
+})
+const trusted = () => ({ getClientIp: () => 'unknown', checkRateLimit: () => ({ allowed: true }) })
+const security = () => ({ isIpBlocked: async () => false, recordHit: async () => ({ banned: false }) })
+
+test('exclusão exige sessão com identidade e delega toda a operação ao gateway', async () => {
+  let deleted
+  const mocks = moderationMocks()
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({ valid: false })
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    deleted = [JSON.parse(init.body).userId, email]
+    return { success: true, deleted: true, storageCleanupPending: false }
+  }
+  const request = () => new Request('http://localhost/api/admin/delete-user-data', {method:'POST',body:JSON.stringify({userId:'firebase-uid',confirmUid:'firebase-uid',acknowledged:true})})
+  const routeMocks = () => ({ '@/lib/moderation-route': load('src/lib/moderation-route.ts', mocks) })
+  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',routeMocks()).POST(request())).status,401)
+  assert.equal(deleted,undefined)
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({valid:true,email:'admin@example.test',role:'admin'})
+  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',routeMocks()).POST(request())).status,200)
+  assert.deepEqual(deleted,['firebase-uid','admin@example.test'])
+  mocks['@/lib/gateway'].moderationFetch = async () => ({success:false,deleted:true,storageCleanupPending:true})
+  const response = await load('src/app/api/admin/delete-user-data/route.ts',routeMocks()).POST(request())
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).storageCleanupPending,true)
+})
+
+test('observar um IP não cria ban; excesso mantém defesa local sem ação administrativa anônima',async () => {
+  let bans=0
+  const lib=load('src/lib/security.ts',{'@/lib/gateway':{
+    checkBlockedIp:async () => false,blockIp:async (_ip,_reason,minutes) => {assert.equal(minutes,60);bans++},unblockIp:async () => {},
+  }})
+  await lib.recordHit('203.0.113.10','/api/auth/login')
+  assert.equal(bans,0)
+  assert.equal(await lib.isIpBlocked('203.0.113.10'),false)
+  for(let i=1;i<121;i++) await lib.recordHit('203.0.113.10','/api/auth/login')
+  assert.equal(bans,0)
+  assert.equal(await lib.isIpBlocked('203.0.113.10'),true)
+})
+
+test('headers de IP só são usados com prova do proxy configurado',() => {
+  process.env.PORTAL_TRUSTED_IP_HEADER='cf-connecting-ip'
+  process.env.PORTAL_PROXY_PROOF='prova-ficticia-de-proxy-exclusiva-000000000'
+  const lib=load('src/lib/rate-limiter.ts')
+  const request=proof => new Request('http://localhost',{headers:{'cf-connecting-ip':'203.0.113.5',...(proof?{'x-portal-proxy-proof':proof}:{})}})
+  assert.equal(lib.getClientIp(request()),'unknown')
+  assert.equal(lib.getClientIp(request('forjada')),'unknown')
+  assert.equal(lib.getClientIp(request(process.env.PORTAL_PROXY_PROOF)),'203.0.113.5')
+  delete process.env.PORTAL_TRUSTED_IP_HEADER
+  delete process.env.PORTAL_PROXY_PROOF
+})
+
+test('cliente de feedback encaminha token Firebase e só confirma o id persistido',async () => {
+  let observed
+  const payload={id:'e4fbbbf7-501f-4aeb-965e-554c47ce1de0',userId:'usuario',category:'bug',message:'relato'}
+  const client=load('src/lib/gateway.ts',{},async (url,init) => {
+    observed={url,init};return {ok:true,json:async () => ({status:'success',persisted:true,id:payload.id})}
+  })
+  assert.equal((await client.createFeedback(payload,'firebase-ficticio')).id,payload.id)
+  assert.equal(observed.init.headers.Authorization,'Bearer firebase-ficticio')
+  assert.match(observed.url,/\/api\/sync\/feedback$/)
+  const offline=load('src/lib/gateway.ts',{},async () => ({ok:true,json:async () => ({status:'offline_mode'})}))
+  await assert.rejects(offline.createFeedback(payload,'firebase-ficticio'),/persistência/)
+})
+
+test('criação de feedback sem token não chega ao gateway',async () => {
+  let calls=0
+  const route=load('src/app/api/feedback/route.ts',{
+    '@/lib/api-utils':{getErrorMessage:error => String(error)}, '@/lib/gateway':{createFeedback:async () => {calls++}},
+    '@/lib/feedback':{},'@/lib/adminAuth':{},'@/lib/rate-limiter':trusted(),'@/lib/security':security(),
+  })
+  const response=await route.POST(new Request('http://localhost/api/feedback',{method:'POST',body:JSON.stringify({category:'bug',message:'relato'})}))
+  assert.equal(response.status,401)
+  assert.equal(calls,0)
+})
+
+test('prioridade alta conserva filtros de categoria, status e busca',async () => {
+  let observed
+  const item={id:'1',category:'bug',message:'queda',title:null,status:'novo',createdAt:new Date().toISOString(),isHighPriority:true}
+  const route=load('src/app/api/feedback/route.ts',{
+    '@/lib/api-utils':{getErrorMessage:error => String(error)},'@/lib/gateway':{},
+    '@/lib/feedback':{readFeedbacks:async filters => {observed=filters;return [item]}},
+    '@/lib/adminAuth':{verifyAdminSessionToken:async () => ({valid:true})},'@/lib/rate-limiter':trusted(),'@/lib/security':security(),
+  })
+  const response=await route.GET(new Request('http://localhost/api/feedback?priority=high&category=bug&status=novo&search=queda'))
+  assert.equal(response.status,200)
+  assert.equal(observed.category,'bug')
+  assert.equal(observed.status,'novo')
+  assert.equal(observed.search,'queda')
+  assert.equal((await response.json()).pagination.total,1)
+})
+
+test('ações de bloqueio utilizam rotas canônicas do gateway',async () => {
+  const calls=[]
+  const client=load('src/lib/gateway.ts',{},async (url,init) => {calls.push({url,init});return {ok:true,json:async () => ({success:true,blocked:false})}})
+  await client.blockIp('203.0.113.5','teste',60,'admin@example.test')
+  await client.unblockIp('203.0.113.5','admin@example.test')
+  await client.checkBlockedIp('203.0.113.5')
+  assert.match(calls[0].url,/\/api\/admin\/blocked-ips$/)
+  assert.equal(JSON.parse(calls[0].init.body).minutes,60)
+  assert.match(calls[1].url,/\/api\/admin\/blocked-ips\/203.0.113.5$/)
+  assert.equal(calls[1].init.method,'DELETE')
+  assert.match(calls[2].url,/\/api\/admin\/blocked-ips\/check\?ip=/)
 })

@@ -30,26 +30,17 @@ export function isBlocked(ip: string): boolean {
 }
 
 export function getClientIp(request: Request): string {
-  // AUD-WS(M)/AUD-WS05: antes esta cópia aceitava x-forwarded-for SEM alertar
-  // que ele é spoofável — divergia da versão (melhor) do middleware. Unificada:
-  // cf-connecting-ip é definido PELA Cloudflare no edge, não pode ser forjado
-  // pelo cliente e é a fonte correta do IP real. x-forwarded-for só é
-  // confiável atrás de um proxy que a gente controle; no tráfego direto é um
-  // header qualquer — usamos mesmo assim (é tudo que temos) mas logamos.
-  const cfIp = request.headers.get('cf-connecting-ip')?.trim()
-  if (cfIp) return cfIp
+  const header = process.env.PORTAL_TRUSTED_IP_HEADER?.toLowerCase()
+  const proof = process.env.PORTAL_PROXY_PROOF
+  if (!header || !proof || proof.length < 32 || request.headers.get('x-portal-proxy-proof') !== proof) return 'unknown'
+  if (!['cf-connecting-ip', 'x-forwarded-for', 'x-real-ip'].includes(header)) return 'unknown'
+  // O proxy deve sobrescrever estes headers e bloquear o acesso direto à origem.
+  const value = request.headers.get(header)?.split(',')[0]?.trim() || ''
+  const ipv4 = value.split('.')
+  if (ipv4.length === 4 && ipv4.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return value
+  if (value.length <= 45 && /^[0-9a-f:]+$/i.test(value) && value.includes(':')) return value.toLowerCase()
+  return 'unknown'
 
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  if (forwarded) {
-    if (process.env.NODE_ENV === 'production') {
-      console.warn('[rate-limiter] Requisição sem cf-connecting-ip — rate limit por IP pode ser contornado (x-forwarded-for não confiável).')
-    }
-    return forwarded
-  }
-
-  const realIp = request.headers.get('x-real-ip')?.trim()
-  if (realIp) return realIp
-  return '127.0.0.1'
 }
 
 export function checkRateLimit(ip: string, limit = 5, windowMs = 60000): { allowed: boolean; remaining: number } {

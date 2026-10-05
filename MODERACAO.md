@@ -23,6 +23,10 @@ ser o IP de saída do Render. Não aceitar x-forwarded-for como fonte confiável
 
 Os testes `npm test` cobrem confirmação de exclusão, entradas inválidas,
 role, falha sem token, identidade assinada e erros detail sem stack.
+O limite automático de excesso do portal mantém bloqueio local por 60 minutos;
+não usa uma identidade administrativa fictícia para gravar bloqueios no origin.
+O check booleano do gateway continua disponível ao serviço antes do login;
+listagem e mutações manuais exigem operador assinado e role atual.
 O CI executa lint e build em checkout limpo. O E2E de homologação ainda exige
 um operador autenticado, um UID descartável e o gateway com a migração aplicada:
 
