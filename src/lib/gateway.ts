@@ -234,9 +234,38 @@ export async function createFeedback(
 // ---- IPs bloqueados ----------------------------------------------------
 
 export async function listBlockedIps(
-  limit = 200
+  email: string, limit = 200
 ): Promise<{ success: boolean; data: BlockedIpEntry[] }> {
-  return gatewayFetch(`/api/admin/blocked-ips?limit=${limit}`)
+  return moderationFetch(email, `/api/admin/blocked-ips?limit=${limit}`)
+}
+
+export class ModerationError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
+/** Exclusivo dos Route Handlers; identidade sempre vem da sessão validada. */
+export async function moderationFetch<T>(email: string, path: string, init?: RequestInit): Promise<T> {
+  if (!SERVICE_TOKEN) throw new ModerationError(503, 'Serviço administrativo indisponível.')
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${GATEWAY_BASE_URL}${path}`, {
+      ...init, cache: 'no-store', signal: controller.signal,
+      headers: { Authorization: `Bearer ${SERVICE_TOKEN}`, 'Content-Type': 'application/json',
+        'X-Internal-Bypass': INTERNAL_BYPASS_TOKEN,
+        ...identityHeaders(email, path.split('?')[0]) },
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok) {
+      const detail = typeof data?.detail === 'string' ? data.detail :
+        Array.isArray(data?.detail) ? data.detail.map((item: { msg?: string }) => item.msg || 'Campo inválido.').join(' ') : 'Falha no serviço administrativo.'
+      throw new ModerationError(response.status, detail.slice(0, 1000))
+    }
+    return data as T
+  } catch (error) {
+    if (error instanceof ModerationError) throw error
+    throw new ModerationError(502, 'Falha de comunicação com o serviço administrativo.')
+  } finally { clearTimeout(timeout) }
 }
 
 // ---- Autenticação (proxy de login) -------------------------------------

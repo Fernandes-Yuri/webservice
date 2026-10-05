@@ -1,0 +1,51 @@
+import { NextResponse } from 'next/server'
+import { isIP } from 'node:net'
+import { verifyAdminSessionToken } from '@/lib/adminAuth'
+import { moderationFetch, ModerationError } from '@/lib/gateway'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
+
+const uidPattern = /^[A-Za-z0-9_-]{1,128}$/
+
+export async function moderationRoute(request: Request, operation: 'ips' | 'check' | 'restriction' | 'user' | 'history' | 'delete') {
+  try {
+    if (!process.env.SERVICE_TOKEN?.trim()) throw new ModerationError(503, 'Serviço administrativo indisponível.')
+    const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
+    if (!admin.valid || !admin.email) throw new ModerationError(401, 'Acesso não autorizado.')
+    if (!['admin', 'superadmin'].includes(admin.role || '')) throw new ModerationError(403, 'Permissão administrativa necessária.')
+    const ip = getClientIp(request)
+    if (!checkRateLimit(`moderation_${admin.email}_${ip}`, operation === 'delete' ? 5 : 30, 60000).allowed)
+      throw new ModerationError(429, 'Muitas tentativas. Aguarde 1 minuto.')
+    const query = new URL(request.url).searchParams
+    const body = request.method === 'POST' ? await request.json().catch(() => null) : null
+    if (request.method === 'POST' && (!body || typeof body !== 'object')) throw new ModerationError(422, 'Corpo inválido.')
+    const uid = request.method === 'POST' ? body?.userId : query.get('userId')
+    const targetIp = request.method === 'POST' ? body?.ip : query.get('ip')
+    if (['restriction', 'user', 'delete'].includes(operation) || (operation === 'history' && uid !== null)) {
+      if (typeof uid !== 'string' || !uidPattern.test(uid)) throw new ModerationError(422, 'Use o UID da conta.')
+    }
+    if (operation === 'check' || (operation === 'ips' && request.method !== 'GET') || (operation === 'history' && !uid)) {
+      if (typeof targetIp !== 'string' || !isIP(targetIp)) throw new ModerationError(422, 'IP inválido.')
+    }
+    if (operation === 'history' && uid && targetIp) throw new ModerationError(422, 'Informe um UID ou um IP.')
+    if (request.method === 'POST' && ['ips', 'restriction'].includes(operation)) {
+      if (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 500) throw new ModerationError(422, 'Motivo obrigatório, de 1 a 500 caracteres.')
+      const minutes = body.minutes ?? (operation === 'ips' ? 1440 : null)
+      if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 43200)) throw new ModerationError(422, 'Duração deve ser de 1 a 43200 minutos.')
+      if (operation === 'restriction' && !['read-only', 'no-sync', 'suspended'].includes(body.level)) throw new ModerationError(422, 'Nível inválido.')
+    }
+    if (operation === 'delete' && (body.confirmUid !== uid || body.acknowledged !== true)) throw new ModerationError(422, 'Confirme o UID e a ciência da exclusão.')
+    let path: string
+    if (operation === 'ips') path = request.method === 'GET' ? '/api/admin/blocked-ips?limit=200' : request.method === 'DELETE' ? `/api/admin/blocked-ips/${encodeURIComponent(targetIp)}` : '/api/admin/blocked-ips'
+    else if (operation === 'check') path = `/api/admin/blocked-ips/check?ip=${encodeURIComponent(targetIp)}`
+    else if (operation === 'restriction') path = request.method === 'DELETE' ? `/api/admin/user-restrictions/${encodeURIComponent(uid)}` : request.method === 'GET' ? `/api/admin/user-restrictions?userId=${encodeURIComponent(uid)}` : '/api/admin/user-restrictions'
+    else if (operation === 'user') path = `/api/admin/user-moderation?userId=${encodeURIComponent(uid)}`
+    else if (operation === 'history') path = `/api/admin/moderation-history?${uid ? `userId=${encodeURIComponent(uid)}` : `ip=${encodeURIComponent(targetIp)}`}`
+    else path = '/api/admin/delete-user-data'
+    const payload = operation === 'delete' ? { userId: uid } : body
+    const data = await moderationFetch(admin.email, path, { method: request.method, ...(payload ? { body: JSON.stringify(payload) } : {}) })
+    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
+  } catch (error) {
+    return NextResponse.json({ success: false, detail: error instanceof ModerationError ? error.message : 'Serviço administrativo indisponível.' },
+      { status: error instanceof ModerationError ? error.status : 503 })
+  }
+}

@@ -7,6 +7,7 @@ import FeedbackManager from '@/components/FeedbackManager'
 import MetricsPanel from '@/components/MetricsPanel'
 import SecurityPanel from '@/components/SecurityPanel'
 import GroceryPriceManager from '@/components/GroceryPriceManager'
+import { BlockedIpsPanel } from '@/components/ModerationPanel'
 
 export default function DashboardPage() {
   const { user } = useAuth()
@@ -113,7 +114,7 @@ export default function DashboardPage() {
       ) : activeTab === 'grocery' ? (
         <GroceryPriceManager />
       ) : (
-        <SecurityPanel />
+        <div className="space-y-5"><BlockedIpsPanel /><SecurityPanel /></div>
       )}
     </div>
   )

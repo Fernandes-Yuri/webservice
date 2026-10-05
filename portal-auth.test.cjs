@@ -6,6 +6,72 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
+function moderationMocks(overrides = {}) {
+  class ModerationError extends Error { constructor(status, message) { super(message); this.status = status } }
+  return {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true, email: 'a@example.test', role: 'admin' }) },
+    '@/lib/gateway': { ModerationError, moderationFetch: async () => ({ success: true }) },
+    '@/lib/rate-limiter': { getClientIp: () => '203.0.113.9', checkRateLimit: () => ({ allowed: true }) },
+    ...overrides,
+  }
+}
+
+test('moderação recusa UID inválido, IP inválido e duração fora do contrato', async () => {
+  let called = 0
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async () => { called++; return {} }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  for (const [operation, body] of [
+    ['restriction', { userId: 'email@example.test', level: 'no-sync', reason: 'Teste' }],
+    ['ips', { ip: 'unknown', reason: 'Teste' }],
+    ['ips', { ip: '203.0.113.5', reason: 'Teste', minutes: 0 }],
+    ['ips', { ip: '203.0.113.5', reason: 'Teste', minutes: 99999 }],
+  ]) {
+    const response = await route.moderationRoute(new Request('http://localhost/api/admin/test', { method: 'POST', body: JSON.stringify(body) }), operation)
+    assert.equal(response.status, 422)
+  }
+  assert.equal(called, 0)
+})
+
+test('exclusão exige UID redigitado e checkbox e encaminha apenas userId', async () => {
+  let called = 0
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    called++; assert.equal(email, 'a@example.test'); assert.equal(path, '/api/admin/delete-user-data')
+    assert.deepEqual(JSON.parse(init.body), { userId: 'uid_teste' }); return { deleted: true, storageCleanupPending: true }
+  }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  for (const body of [{ userId: 'uid_teste' }, { userId: 'uid_teste', confirmUid: 'outro', acknowledged: true }]) {
+    assert.equal((await route.moderationRoute(new Request('http://localhost', { method: 'POST', body: JSON.stringify(body) }), 'delete')).status, 422)
+  }
+  const response = await route.moderationRoute(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ userId: 'uid_teste', confirmUid: 'uid_teste', acknowledged: true }) }), 'delete')
+  assert.equal(response.status, 200); assert.equal((await response.json()).storageCleanupPending, true); assert.equal(called, 1)
+})
+
+test('moderação falha fechada sem token e sem role administrativa', async () => {
+  const mocks = moderationMocks()
+  const token = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = ''
+  try { assert.equal((await load('src/lib/moderation-route.ts', mocks).moderationRoute(new Request('http://localhost'), 'ips')).status, 503) }
+  finally { process.env.SERVICE_TOKEN = token }
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({ valid: true, email: 'a@example.test', role: 'viewer' })
+  assert.equal((await load('src/lib/moderation-route.ts', mocks).moderationRoute(new Request('http://localhost'), 'ips')).status, 403)
+})
+
+test('proxy de moderação assina identidade e preserva detail sem stack', async () => {
+  const crypto = require('crypto')
+  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => {
+    assert.equal(init.headers.Authorization, `Bearer ${process.env.SERVICE_TOKEN}`)
+    const [payload, signature] = init.headers['X-Admin-Identity'].split('.')
+    assert.equal(signature, crypto.createHmac('sha256', process.env.SERVICE_TOKEN).update(payload).digest('hex'))
+    const identity = JSON.parse(Buffer.from(payload, 'base64url').toString())
+    assert.equal(identity.path, '/api/admin/blocked-ips/check')
+    assert.equal(identity.email, 'a@example.test')
+    return Response.json({ detail: 'IP inválido.' }, { status: 422 })
+  })
+  await assert.rejects(gateway.moderationFetch('a@example.test', '/api/admin/blocked-ips/check?ip=unknown'), error => error.status === 422 && error.message === 'IP inválido.')
+})
+
 process.env.ADMIN_SESSION_SECRET = 'segredo-ficticio-exclusivo-dos-testes-00000000'
 process.env.SERVICE_TOKEN = 'servico-ficticio-exclusivo-dos-testes'
 
@@ -15,7 +81,7 @@ function load(file, mocks = {}, fetchMock = global.fetch) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText
   const testModule = { exports: {} }
-  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, console, setTimeout, clearTimeout, AbortController, fetch: fetchMock }
+  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, URL, console, setTimeout, clearTimeout, AbortController, fetch: fetchMock }
   vm.runInNewContext(source, context, { filename })
   return testModule.exports
 }
