@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   MessageSquare,
   Lightbulb,
@@ -93,7 +94,7 @@ export default function FeedbackManager() {
   const [selectedItem, setSelectedItem] = useState<Feedback | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
   const [updatingStatus, setUpdatingStatus] = useState(false)
-  const [deletingUser, setDeletingUser] = useState(false)
+  const router = useRouter()
   const [exportLoading, setExportLoading] = useState<string | null>(null)
 
   // AUD-WS(M): modais tinham role="dialog"/aria-modal mas sem Esc-to-close
@@ -198,48 +199,8 @@ export default function FeedbackManager() {
     }
   }
 
-  /**
-   * AUD-WS08: Direito ao Esquecimento (LGPD Art. 16). O endpoint de exclusão em
-   * cascata existia mas era INALCANÇÁVEL — nenhuma UI sabia emitir o token HMAC
-   * que ele exige. Agora pedimos o token (validade 10 min) e confirmamos com o
-   * operador antes de apagar TODOS os dados de saúde do usuário.
-   */
-  const handleDeleteUserData = async (userId: string) => {
-    const confirmar = window.confirm(
-      'Excluir TODOS os dados de saúde deste usuário (sinais vitais, medicações, exames, métricas, vínculos familiares)?\n\n' +
-      'Esta ação é IRREVERSÍVEL e atende ao Direito ao Esquecimento (LGPD Art. 16).'
-    )
-    if (!confirmar) return
-
-    try {
-      setDeletingUser(true)
-      const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
-      const res = await fetch('/api/admin/delete-user-data', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ userId })
-      })
-      const data = await res.json()
-      if (data.deleted && data.storageCleanupPending) {
-        window.alert('Os registros foram excluídos. O expurgo dos arquivos está pendente e será repetido pelo gateway.')
-        setSelectedItem(null)
-        fetchFeedbacks()
-      } else if (data.success) {
-        window.alert('Exclusão dos registros e arquivos concluída pelo gateway.')
-        setSelectedItem(null)
-        fetchFeedbacks()
-      } else {
-        window.alert(`Falha na exclusão: ${data.error ?? 'erro desconhecido'}`)
-      }
-    } catch (err) {
-      console.error('Falha ao excluir dados do usuário:', err)
-      window.alert('Falha de rede ao excluir dados.')
-    } finally {
-      setDeletingUser(false)
-    }
+  const handleDeleteUserData = (userId: string) => {
+    router.push('/dashboard/moderacao?userId=' + encodeURIComponent(userId))
   }
 
   const handleExport = async (format: 'csv' | 'json' | 'ai_prompt') => {
@@ -849,12 +810,11 @@ export default function FeedbackManager() {
                 {selectedItem.userId && (
                   <button
                     onClick={() => handleDeleteUserData(selectedItem.userId!)}
-                    disabled={deletingUser}
                     className="flex items-center gap-1.5 px-3 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition"
-                    title="Exclui TODOS os dados de saúde deste usuário (LGPD Art. 16)"
+                    title="Abre a moderação por UID com confirmação de exclusão"
                   >
                     <Trash2 size={14} />
-                    {deletingUser ? 'Excluindo…' : 'Excluir dados do usuário'}
+                    Moderar por UID
                   </button>
                 )}
 

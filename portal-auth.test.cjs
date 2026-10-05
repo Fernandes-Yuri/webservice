@@ -6,6 +6,72 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
+function moderationMocks(overrides = {}) {
+  class ModerationError extends Error { constructor(status, message) { super(message); this.status = status } }
+  return {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true, email: 'a@example.test', role: 'admin' }) },
+    '@/lib/gateway': { ModerationError, moderationFetch: async () => ({ success: true }) },
+    '@/lib/rate-limiter': { getClientIp: () => '203.0.113.9', checkRateLimit: () => ({ allowed: true }) },
+    ...overrides,
+  }
+}
+
+test('moderação recusa UID inválido, IP inválido e duração fora do contrato', async () => {
+  let called = 0
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async () => { called++; return {} }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  for (const [operation, body] of [
+    ['restriction', { userId: 'email@example.test', level: 'no-sync', reason: 'Teste' }],
+    ['ips', { ip: 'unknown', reason: 'Teste' }],
+    ['ips', { ip: '203.0.113.5', reason: 'Teste', minutes: 0 }],
+    ['ips', { ip: '203.0.113.5', reason: 'Teste', minutes: 99999 }],
+  ]) {
+    const response = await route.moderationRoute(new Request('http://localhost/api/admin/test', { method: 'POST', body: JSON.stringify(body) }), operation)
+    assert.equal(response.status, 422)
+  }
+  assert.equal(called, 0)
+})
+
+test('exclusão exige UID redigitado e checkbox e encaminha apenas userId', async () => {
+  let called = 0
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    called++; assert.equal(email, 'a@example.test'); assert.equal(path, '/api/admin/delete-user-data')
+    assert.deepEqual(JSON.parse(init.body), { userId: 'uid_teste' }); return { deleted: true, storageCleanupPending: true }
+  }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  for (const body of [{ userId: 'uid_teste' }, { userId: 'uid_teste', confirmUid: 'outro', acknowledged: true }]) {
+    assert.equal((await route.moderationRoute(new Request('http://localhost', { method: 'POST', body: JSON.stringify(body) }), 'delete')).status, 422)
+  }
+  const response = await route.moderationRoute(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ userId: 'uid_teste', confirmUid: 'uid_teste', acknowledged: true }) }), 'delete')
+  assert.equal(response.status, 200); assert.equal((await response.json()).storageCleanupPending, true); assert.equal(called, 1)
+})
+
+test('moderação falha fechada sem token e sem role administrativa', async () => {
+  const mocks = moderationMocks()
+  const token = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = ''
+  try { assert.equal((await load('src/lib/moderation-route.ts', mocks).moderationRoute(new Request('http://localhost'), 'ips')).status, 503) }
+  finally { process.env.SERVICE_TOKEN = token }
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({ valid: true, email: 'a@example.test', role: 'viewer' })
+  assert.equal((await load('src/lib/moderation-route.ts', mocks).moderationRoute(new Request('http://localhost'), 'ips')).status, 403)
+})
+
+test('proxy de moderação assina identidade e preserva detail sem stack', async () => {
+  const crypto = require('crypto')
+  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => {
+    assert.equal(init.headers.Authorization, `Bearer ${process.env.SERVICE_TOKEN}`)
+    const [payload, signature] = init.headers['X-Admin-Identity'].split('.')
+    assert.equal(signature, crypto.createHmac('sha256', process.env.SERVICE_TOKEN).update(payload).digest('hex'))
+    const identity = JSON.parse(Buffer.from(payload, 'base64url').toString())
+    assert.equal(identity.path, '/api/admin/blocked-ips/check')
+    assert.equal(identity.email, 'a@example.test')
+    return Response.json({ detail: 'IP inválido.' }, { status: 422 })
+  })
+  await assert.rejects(gateway.moderationFetch('a@example.test', '/api/admin/blocked-ips/check?ip=unknown'), error => error.status === 422 && error.message === 'IP inválido.')
+})
+
 process.env.ADMIN_SESSION_SECRET = 'segredo-ficticio-exclusivo-dos-testes-00000000'
 process.env.SERVICE_TOKEN = 'servico-ficticio-exclusivo-dos-testes'
 
@@ -165,22 +231,26 @@ const security = () => ({ isIpBlocked: async () => false, recordHit: async () =>
 
 test('exclusão exige sessão com identidade e delega toda a operação ao gateway', async () => {
   let deleted
-  const mocks = {
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: false }) },
-    '@/lib/gateway': { deleteUserData: async (...args) => { deleted = args; return { success: true, deleted: true, storageCleanupPending: false } } },
-    '@/lib/rate-limiter': trusted(), '@/lib/security': security(),
+  const mocks = moderationMocks()
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({ valid: false })
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    deleted = [JSON.parse(init.body).userId, email]
+    return { success: true, deleted: true, storageCleanupPending: false }
   }
-  const request = () => new Request('http://localhost/api/admin/delete-user-data',{method:'POST',body:JSON.stringify({userId:'firebase-uid'})})
-  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',mocks).POST(request())).status,401)
+  const request = () => new Request('http://localhost/api/admin/delete-user-data', {method:'POST',body:JSON.stringify({userId:'firebase-uid',confirmUid:'firebase-uid',acknowledged:true})})
+  const routeMocks = () => ({ '@/lib/moderation-route': load('src/lib/moderation-route.ts', mocks) })
+  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',routeMocks()).POST(request())).status,401)
   assert.equal(deleted,undefined)
   mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({valid:true,email:'admin@example.test',role:'admin'})
-  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',mocks).POST(request())).status,200)
+  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',routeMocks()).POST(request())).status,200)
   assert.deepEqual(deleted,['firebase-uid','admin@example.test'])
-  mocks['@/lib/gateway'].deleteUserData = async () => ({success:false,deleted:true,storageCleanupPending:true})
-  assert.equal((await load('src/app/api/admin/delete-user-data/route.ts',mocks).POST(request())).status,202)
+  mocks['@/lib/gateway'].moderationFetch = async () => ({success:false,deleted:true,storageCleanupPending:true})
+  const response = await load('src/app/api/admin/delete-user-data/route.ts',routeMocks()).POST(request())
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).storageCleanupPending,true)
 })
 
-test('observar um IP não cria ban; apenas o excesso confirmado chama o gateway',async () => {
+test('observar um IP não cria ban; excesso mantém defesa local sem ação administrativa anônima',async () => {
   let bans=0
   const lib=load('src/lib/security.ts',{'@/lib/gateway':{
     checkBlockedIp:async () => false,blockIp:async (_ip,_reason,minutes) => {assert.equal(minutes,60);bans++},unblockIp:async () => {},
@@ -189,7 +259,7 @@ test('observar um IP não cria ban; apenas o excesso confirmado chama o gateway'
   assert.equal(bans,0)
   assert.equal(await lib.isIpBlocked('203.0.113.10'),false)
   for(let i=1;i<121;i++) await lib.recordHit('203.0.113.10','/api/auth/login')
-  assert.equal(bans,1)
+  assert.equal(bans,0)
   assert.equal(await lib.isIpBlocked('203.0.113.10'),true)
 })
 
@@ -248,8 +318,8 @@ test('prioridade alta conserva filtros de categoria, status e busca',async () =>
 test('ações de bloqueio utilizam rotas canônicas do gateway',async () => {
   const calls=[]
   const client=load('src/lib/gateway.ts',{},async (url,init) => {calls.push({url,init});return {ok:true,json:async () => ({success:true,blocked:false})}})
-  await client.blockIp('203.0.113.5','teste',60)
-  await client.unblockIp('203.0.113.5')
+  await client.blockIp('203.0.113.5','teste',60,'admin@example.test')
+  await client.unblockIp('203.0.113.5','admin@example.test')
   await client.checkBlockedIp('203.0.113.5')
   assert.match(calls[0].url,/\/api\/admin\/blocked-ips$/)
   assert.equal(JSON.parse(calls[0].init.body).minutes,60)

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { BarChart3, LogOut, type LucideIcon } from 'lucide-react'
+import { BarChart3, Users, LogOut, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 
 export default function DashboardNav({ onClose }: { onClose?: () => void }) {
@@ -43,9 +43,10 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
 
   const navItems: Array<{ href: string; label: string; icon: LucideIcon }> = [
     { href: '/dashboard', label: 'Visão geral', icon: BarChart3 },
+    { href: '/dashboard/moderacao', label: 'Usuários · Moderação por ID', icon: Users },
   ]
 
-  const isActive = (href: string) => pathname === href || pathname.startsWith(href)
+  const isActive = (href: string) => pathname === href
 
   return (
     <aside className="flex min-h-screen w-64 flex-col border-r border-slate-200 bg-white text-slate-900">
