@@ -6,7 +6,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 
 const uidPattern = /^[A-Za-z0-9_-]{1,128}$/
 
-export async function moderationRoute(request: Request, operation: 'ips' | 'check' | 'restriction' | 'user' | 'history' | 'delete') {
+export async function moderationRoute(request: Request, operation: 'ips' | 'check' | 'restriction' | 'user' | 'history' | 'delete' | 'activity' | 'events') {
   try {
     if (!process.env.SERVICE_TOKEN?.trim()) throw new ModerationError(503, 'Serviço administrativo indisponível.')
     const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
@@ -20,6 +20,27 @@ export async function moderationRoute(request: Request, operation: 'ips' | 'chec
     if (request.method === 'POST' && (!body || typeof body !== 'object')) throw new ModerationError(422, 'Corpo inválido.')
     const uid = request.method === 'POST' ? body?.userId : query.get('userId')
     const targetIp = request.method === 'POST' ? body?.ip : query.get('ip')
+    if (operation === 'activity' || operation === 'events') {
+      const minutes = Number(query.get('minutes') || 60)
+      if (!Number.isInteger(minutes) || minutes < 15 || minutes > 1440) throw new ModerationError(422, 'Período deve ser de 15 a 1440 minutos.')
+      const params = new URLSearchParams({ minutes: String(minutes), limit: '100' })
+      if (operation === 'activity') {
+        const group = query.get('groupBy') || 'ip'
+        if (!['ip', 'uid'].includes(group)) throw new ModerationError(422, 'Agrupamento inválido.')
+        params.set('groupBy', group)
+      } else {
+        if (uid !== null) {
+          if (!uidPattern.test(uid)) throw new ModerationError(422, 'Use o UID da conta.')
+          params.set('userId', uid)
+        }
+        if (targetIp !== null) {
+          if (!isIP(targetIp)) throw new ModerationError(422, 'IP inválido.')
+          params.set('ip', targetIp)
+        }
+      }
+      const data = await moderationFetch(admin.email, `/api/admin/security-${operation === 'activity' ? 'activity' : 'events'}?${params}`, { method: 'GET' })
+      return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
+    }
     if (['restriction', 'user', 'delete'].includes(operation) || (operation === 'history' && uid !== null)) {
       if (typeof uid !== 'string' || !uidPattern.test(uid)) throw new ModerationError(422, 'Use o UID da conta.')
     }

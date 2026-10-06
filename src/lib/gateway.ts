@@ -11,6 +11,7 @@
  */
 
 import crypto from 'crypto'
+import { isIP } from 'node:net'
 
 /** URL base do gateway. Default de produção; override por env para homelab. */
 const GATEWAY_BASE_URL =
@@ -36,6 +37,16 @@ function identityHeaders(email: string, path: string): Record<string, string> {
   const payload = Buffer.from(JSON.stringify({ email, path, exp: Math.floor(Date.now() / 1000) + 45 })).toString('base64url')
   const signature = crypto.createHmac('sha256', SERVICE_TOKEN).update(payload).digest('hex')
   return { 'X-Admin-Identity': `${payload}.${signature}` }
+}
+
+/** IP vem exclusivamente do getClientIp do Route Handler, nunca do body. */
+function portalContextHeaders(path: string, clientIp?: string): Record<string, string> {
+  if (clientIp === undefined || !SERVICE_TOKEN) return {}
+  const ip = isIP(clientIp) ? clientIp : 'unknown'
+  const encoded = Buffer.from(JSON.stringify({ path, method: 'POST', ip,
+    exp: Math.floor(Date.now() / 1000) + 45 })).toString('base64url')
+  const signature = crypto.createHmac('sha256', SERVICE_TOKEN).update(encoded).digest('hex')
+  return { 'X-Security-Context': `${encoded}.${signature}` }
 }
 
 export interface FeedbackItem {
@@ -224,9 +235,11 @@ export interface CreateFeedbackPayload {
 }
 
 /** POST /api/sync/feedback — cria feedback no gateway (D-WS1/T-13). */
-export async function createFeedback(payload: CreateFeedbackPayload, idToken: string): Promise<{ success: boolean; id: string }> {
+export async function createFeedback(payload: CreateFeedbackPayload, idToken: string, clientIp?: string): Promise<{ success: boolean; id: string }> {
   const result = await gatewayFetch<{ status: string; persisted: boolean; id: string }>(
-    '/api/sync/feedback', { method: 'POST', body: JSON.stringify(payload), headers: { Authorization: `Bearer ${idToken}` } }
+    '/api/sync/feedback', { method: 'POST', body: JSON.stringify(payload), headers: {
+      Authorization: `Bearer ${idToken}`, ...portalContextHeaders('/api/sync/feedback', clientIp),
+      ...(payload.appVersion && /^[0-9A-Za-z.+_-]{1,32}$/.test(payload.appVersion) ? { 'X-App-Version': payload.appVersion } : {}) } }
   )
   if (result.status !== 'success' || result.persisted !== true || result.id !== payload.id) throw new Error('Gateway não confirmou a persistência do feedback.')
   return { success: true, id: result.id }
@@ -313,12 +326,13 @@ export interface AdminLoginResult {
 
 export async function adminLogin(
   email: string,
-  password: string
+  password: string,
+  clientIp?: string
 ): Promise<AdminLoginResult | null> {
   try {
     const res = await gatewayFetch<{ success: boolean; user: AdminLoginResult }>(
       '/api/admin/login',
-      { method: 'POST', body: JSON.stringify({ email, password }) }
+      { method: 'POST', body: JSON.stringify({ email, password }), headers: portalContextHeaders('/api/admin/login', clientIp) }
     )
     if (!res?.success || !res.user) return null
     return res.user
@@ -431,13 +445,15 @@ export async function loginStep2(
   email: string,
   password: string,
   totpCode?: string,
-  recoveryCode?: string
+  recoveryCode?: string,
+  clientIp?: string
 ): Promise<LoginStep2Result | null> {
   try {
     const res = await gatewayFetch<{ success: boolean; user: LoginStep2Result }>(
       '/api/admin/login-step2',
       {
         method: 'POST',
+        headers: portalContextHeaders('/api/admin/login-step2', clientIp),
         body: JSON.stringify({ email, password, totpCode, recoveryCode }),
       }
     )

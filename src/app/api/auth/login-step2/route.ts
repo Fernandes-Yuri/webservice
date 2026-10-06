@@ -49,7 +49,7 @@ export async function POST(request: Request) {
     const inputPassword = String(password)
 
     // Chama o gateway: valida credenciais + TOTP + consome recovery code se aplicavel
-    const user = await loginStep2(inputEmail, inputPassword, cleanTotp, cleanRecovery)
+    const user = await loginStep2(inputEmail, inputPassword, cleanTotp, cleanRecovery, getClientIp(request))
     if (!user) {
       return NextResponse.json({ success: false, message: 'Credenciais inválidas.' }, { status: 401 })
     }

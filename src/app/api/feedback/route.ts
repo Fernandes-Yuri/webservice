@@ -123,7 +123,7 @@ export async function POST(request: Request) {
       appVersion: typeof body.appVersion === 'string' ? body.appVersion : undefined,
       deviceInfo: typeof body.deviceInfo === 'string' ? body.deviceInfo : null,
       screenshotBase64: body.screenshotBase64 || null,
-    }, authorization.slice(7).trim())
+    }, authorization.slice(7).trim(), ip)
     return Response.json({ success: true, persisted: true, id: result.id, message: 'Feedback recebido com sucesso!' }, { status: 201 })
   } catch (error) {
     const message = getErrorMessage(error)
