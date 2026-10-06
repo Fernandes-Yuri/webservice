@@ -6,6 +6,38 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
+test('atividade exige filtros válidos e identidade administrativa no proxy', async () => {
+  const calls = []
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path) => { calls.push({ email, path }); return { data: [] } }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  for (const [operation, query] of [['activity', '?minutes=0'], ['activity', '?groupBy=nome'], ['events', '?userId=email@example.test'], ['events', '?ip=unknown']]) {
+    assert.equal((await route.moderationRoute(new Request('http://localhost'+query), operation)).status, 422)
+  }
+  assert.equal(calls.length, 0)
+  const response = await route.moderationRoute(new Request('http://localhost?groupBy=uid&minutes=60'), 'activity')
+  assert.equal(response.status, 200)
+  assert.equal(calls[0].email, 'a@example.test')
+  assert.match(calls[0].path, /security-activity/)
+  assert.match(calls[0].path, /groupBy=uid/)
+})
+
+test('metadados do visitante são assinados sem colocar credenciais na telemetria', async () => {
+  const crypto = require('crypto')
+  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => {
+    const [encoded, signature] = init.headers['X-Security-Context'].split('.')
+    assert.equal(signature, crypto.createHmac('sha256', process.env.SERVICE_TOKEN).update(encoded).digest('hex'))
+    const context = JSON.parse(Buffer.from(encoded, 'base64url').toString())
+    assert.equal(context.ip, '203.0.113.5')
+    assert.equal(context.path, '/api/admin/login')
+    assert.equal(context.method, 'POST')
+    assert.equal(context.email, undefined)
+    assert.equal(context.password, undefined)
+    return { ok: true, json: async () => ({ success: true, user: { email: 'a@example.test' } }) }
+  })
+  await gateway.adminLogin('a@example.test', 'senha-ficticia', '203.0.113.5')
+})
+
 function moderationMocks(overrides = {}) {
   class ModerationError extends Error { constructor(status, message) { super(message); this.status = status } }
   return {
@@ -81,7 +113,7 @@ function load(file, mocks = {}, fetchMock = global.fetch) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText
   const testModule = { exports: {} }
-  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, fetch: fetchMock }
+  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, URLSearchParams, fetch: fetchMock }
   vm.runInNewContext(source, context, { filename })
   return testModule.exports
 }

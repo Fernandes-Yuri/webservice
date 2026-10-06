@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     // As credenciais sao verificadas pelo gateway (EC2) e o veredito
     // volta aqui. O token de sessao (HMAC/ADMIN_SESSION_SECRET) e cunhado
     // somente neste servidor. Credenciais antigas de ambiente não substituem o banco.
-    const adminUser = await adminLogin(inputEmail, inputPassword)
+    const adminUser = await adminLogin(inputEmail, inputPassword, ip)
 
     if (adminUser) {
       // D-WS4: se a conta tem 2FA ativo, a senha so nao basta. O segundo
