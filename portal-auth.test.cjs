@@ -526,3 +526,45 @@ test('dúzia, mililitro e unidade chegam intactos ao gateway', async () => {
   await route.PUT(priceRequest({ slug: 'pao-frances', price: 0.85, sale_price: 10.2, sale_size: 12, sale_unit: 'un' }))
   assert.deepEqual(sent.map((s) => s.sale.sale_unit), ['dz', 'ml', 'un'])
 })
+
+test('import de metadados exige sessão, preserva CSV e limita corpo', async () => {
+  let valid = false
+  const calls = []
+  const route = load('src/app/api/admin/grocery-ingredients/import/route.ts', groceryMocks({
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid }) },
+    '@/lib/gateway': { importIngredientMetadata: async (body, type) => { calls.push({ body, type }); return { importados: 1, erros: 0, detalhes: [] } } },
+  }))
+  const csv = 'slug;minimum;step\npao-frances;150;50\n'
+  const request = body => new Request('http://localhost', { method: 'POST', body, headers: { 'content-type': 'text/csv;charset=utf-8' } })
+  assert.equal((await route.POST(request(csv))).status, 401)
+  assert.equal(calls.length, 0)
+  valid = true
+  assert.equal((await route.POST(request(' '))).status, 400)
+  assert.equal((await route.POST(request('x'.repeat(1024 * 1024 + 1)))).status, 413)
+  assert.equal((await route.POST(request(csv))).status, 200)
+  assert.equal(calls[0].body, csv)
+  assert.equal(calls[0].type, 'text/csv')
+})
+
+test('export CSV inclui embalagem e metadados com escape e decimal pt-BR', () => {
+  const { exportGroceryCsv } = load('src/lib/grocery-csv.ts')
+  const csv = exportGroceryCsv([{ slug: 'queijo', name: 'Queijo "especial"; fresco', unit: 'kg', active: false,
+    source: 'manual', price_avg: 59.33, sale_price: 8.90, sale_size: 150, sale_unit: 'g',
+    minimum: 150, step: 150, grams_per_unit: null, group: 'Laticínios' }])
+  assert.ok(csv.startsWith('\uFEFFslug;name;unit;active;source;price_avg;'))
+  assert.ok(csv.includes('"Queijo ""especial""; fresco"'))
+  assert.ok(csv.includes('"59,33";"8,9";"150";"g";"150";"150";"";"Laticínios"'))
+  assert.ok(csv.includes('"false"'))
+  assert.ok(exportGroceryCsv([{ name: '=1+1' }]).includes('"\'=1+1"'))
+})
+
+test('edição repassa step e minimum sem perder os campos', async () => {
+  let sent
+  const route = load('src/app/api/admin/grocery-ingredients/[slug]/route.ts', groceryMocks({
+    '@/lib/gateway': { updateGroceryIngredient: async (slug, body) => { sent = body; return { item: { slug } } } },
+  }))
+  const response = await route.PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ step: 150, minimum: 300 }) }), { params: Promise.resolve({ slug: 'queijo' }) })
+  assert.equal(response.status, 200)
+  assert.equal(sent.step, 150)
+  assert.equal(sent.minimum, 300)
+})

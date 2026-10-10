@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   DollarSign,
+  Download,
   Edit2,
   Plus,
   Power,
@@ -24,6 +25,8 @@ import type {
   GrocerySource,
   GroceryUnit
 } from '@/lib/gateway'
+
+import { exportGroceryCsv } from '@/lib/grocery-csv'
 
 /** Formata em Real no padrão pt-BR (vírgula decimal), ex.: R$ 7,50. */
 const fmtBRL = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`
@@ -52,10 +55,12 @@ const EMPTY_FORM = {
   aliases: '',
   grams_per_unit: '',
   minimum: '',
+  step: '',
   group: '',
 }
 
 export default function GroceryPriceManager() {
+  const [importMode, setImportMode] = useState<'prices' | 'metadata'>('prices')
   const [items, setItems] = useState<GroceryIngredient[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -231,8 +236,9 @@ export default function GroceryPriceManager() {
       name: item.name,
       unit: item.unit,
       aliases: '',
-      grams_per_unit: '',
-      minimum: '',
+      grams_per_unit: item.grams_per_unit == null ? '' : String(item.grams_per_unit),
+      minimum: String(item.minimum ?? 50),
+      step: String(item.step ?? 1),
       group: item.group,
     })
     setFormActive(item.active)
@@ -248,14 +254,15 @@ export default function GroceryPriceManager() {
       const payload: GroceryIngredientPayload = {
         group: form.group.trim() || undefined,
       }
+      if (form.minimum) payload.minimum = Number(form.minimum)
+      if (form.step) payload.step = Number(form.step)
+      if (form.grams_per_unit) payload.grams_per_unit = Number(form.grams_per_unit)
       if (!formItem) {
         payload.name = form.name.trim()
         payload.unit = form.unit
         if (form.aliases.trim()) {
           payload.aliases = form.aliases.split(',').map((a) => a.trim()).filter(Boolean)
         }
-        if (form.grams_per_unit) payload.grams_per_unit = Number(form.grams_per_unit)
-        if (form.minimum) payload.minimum = Number(form.minimum)
       } else {
         if (form.name.trim() !== formItem.name) payload.name = form.name.trim()
         if (form.unit !== formItem.unit) payload.unit = form.unit
@@ -338,7 +345,7 @@ export default function GroceryPriceManager() {
     setImportResult(null)
     try {
       const contentType = content.startsWith('[') ? 'application/json' : 'text/csv'
-      const res = await fetch('/api/admin/grocery-prices/import', {
+      const res = await fetch(importMode === 'metadata' ? '/api/admin/grocery-ingredients/import' : '/api/admin/grocery-prices/import', {
         method: 'POST',
         headers: { 'Content-Type': contentType, ...authHeaders() },
         body: content,
@@ -351,7 +358,7 @@ export default function GroceryPriceManager() {
         ? result.detalhes.slice(0, 5).map((d: Record<string, unknown>) => String(d.erro || d.food_name || 'linha inválida'))
         : []
       setImportResult(
-        `${result.importados} preço(s) importado(s), ${result.erros} recusado(s).` +
+        `${result.importados} item(ns) importado(s), ${result.erros} recusado(s).` +
           (problemas.length ? ` Motivos: ${problemas.join(' | ')}` : '')
       )
       setImportText('')
@@ -492,12 +499,22 @@ export default function GroceryPriceManager() {
           >
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
           </button>
+          <button disabled={loading || !items.length} onClick={() => {
+            const url = URL.createObjectURL(new Blob([exportGroceryCsv(items)], { type: 'text/csv;charset=utf-8' }))
+            const link = document.createElement('a')
+            link.href = url
+            link.download = 'ingredientes.csv'
+            link.click()
+            URL.revokeObjectURL(url)
+          }} className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">
+            <Download size={14} /> Exportar CSV
+          </button>
           <button
             onClick={() => { setImportOpen(true); setImportResult(null); setImportError(null) }}
             className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
           >
             <Upload size={14} />
-            Importar preços
+            Importar lote
           </button>
           <button
             onClick={openCreate}
@@ -623,13 +640,13 @@ export default function GroceryPriceManager() {
                   )}
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5 border-t border-slate-100 pt-3">
                   <button
                     onClick={() => openPriceModal(item)}
                     className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-[#00A884] hover:bg-emerald-50 hover:text-[#007A60]"
                   >
                     <DollarSign size={12} />
-                    {hasPrice ? 'Preço' : 'Definir preço'}
+                    Preço
                   </button>
                   <button
                     onClick={() => openEdit(item)}
@@ -651,7 +668,7 @@ export default function GroceryPriceManager() {
                     title={item.contributions_total > 0
                       ? `Bloqueado: ${item.contributions_total} contribuição(ões) de usuários. Desative em vez de excluir.`
                       : 'Excluir definitivamente'}
-                    className="ml-auto flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-red-600 transition hover:border-red-200 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-red-600 transition hover:border-red-200 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 size={12} />
                     Excluir
@@ -821,9 +838,9 @@ export default function GroceryPriceManager() {
                 </div>
               </div>
 
-              {!formItem && (
+              {(
                 <>
-                  <div>
+                  {!formItem && <div>
                     <label className="block text-xs font-semibold text-slate-700">Sinônimos (separados por vírgula)</label>
                     <input
                       type="text"
@@ -835,8 +852,15 @@ export default function GroceryPriceManager() {
                     <p className="mt-1 text-[11px] text-slate-400">
                       Ajudam a reconhecer o item nas contribuições dos usuários e em preços antigos.
                     </p>
-                  </div>
+                  </div>}
                   <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">Passo de compra</label>
+                      <input type="number" min="1" max="100000" step="1" value={form.step}
+                        onChange={(e) => setForm({ ...form, step: e.target.value })}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900" />
+                      <p className="mt-1 text-[11px] text-slate-500">Em gramas para kg. Prefira mínimo múltiplo do passo.</p>
+                    </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">Gramas por unidade</label>
                       <input
@@ -904,12 +928,12 @@ export default function GroceryPriceManager() {
             {deleteError && (
               <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
                 <p>{deleteError}</p>
-                <button
+                {deleteItem.active && <button
                   onClick={() => { setDeleteItem(null); void handleToggleActive(deleteItem) }}
                   className="mt-2 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
                 >
                   Desativar em vez de excluir
-                </button>
+                </button>}
               </div>
             )}
             <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
@@ -932,8 +956,8 @@ export default function GroceryPriceManager() {
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
-                <h3 className="text-base font-bold text-slate-950">Importar preços em lote</h3>
-                <p className="mt-0.5 text-xs text-slate-500">Um preço por linha, sempre na unidade do catálogo</p>
+                <h3 className="text-base font-bold text-slate-950">Importar em lote</h3>
+                <p className="mt-0.5 text-xs text-slate-500">Escolha preços ou metadados do catálogo</p>
               </div>
               <button onClick={() => setImportOpen(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
                 <X size={18} />
@@ -941,11 +965,18 @@ export default function GroceryPriceManager() {
             </div>
 
             <form onSubmit={handleImport} className="mt-4 space-y-4">
+              <label className="block text-xs font-semibold text-slate-700">Tipo de importação
+                <select value={importMode} onChange={e => { setImportMode(e.target.value as 'prices' | 'metadata'); setImportResult(null); setImportError(null) }}
+                  className="ml-2 rounded-lg border border-slate-200 p-2">
+                  <option value="prices">Preços</option><option value="metadata">Metadados</option>
+                </select>
+              </label>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
-                <p className="font-bold text-slate-700">Formato aceito</p>
-                <p className="mt-1 font-mono">slug,preço · pao-frances,8.50</p>
-                <p className="mt-0.5 font-mono">nome,preço · Pão de Queijo,32.90</p>
-                <p className="mt-1">Também aceita lista JSON e até 5000 linhas. O preço é por {UNIT_LABEL.kg.replace('por ', '')}, litro ou unidade conforme o item.</p>
+                <p>CSV UTF-8 com vírgula ou ponto e vírgula, ou lista JSON. Até 5000 linhas e 1 MiB.</p>
+                <p className="mt-1">Preços: slug,price ou food_name,price. Embalagem: sale_price,sale_size,sale_unit (os três juntos).</p>
+                <p className="mt-1">Metadados: slug obrigatório; name,unit,active,minimum,step,grams_per_unit,group opcionais. aliases e food_ids aceitam listas JSON.</p>
+                <p className="mt-1">O CSV exportado pode ser reimportado em Metadados; colunas de preço são ignoradas. Campos vazios são preservados. Uma linha inválida cancela todo o lote de metadados.</p>
+                <p className="mt-1">Para importar preços, prepare um arquivo com as colunas de preços acima e use price para o preço canônico. A exportação mantém price_avg como referência e não transforma estimativas em preços manuais.</p>
               </div>
 
               <div>
@@ -955,7 +986,7 @@ export default function GroceryPriceManager() {
                   onChange={(e) => setImportText(e.target.value)}
                   rows={8}
                   className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-xs text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
-                  placeholder={'slug,price\npao-frances,8.50\nfeijao-carioca,9.90'}
+                  placeholder={importMode === 'metadata' ? 'slug;minimum;step\npao-frances;150;50' : 'slug,price\npao-frances,8.50\nfeijao-carioca,9.90'}
                 />
                 <input
                   type="file"

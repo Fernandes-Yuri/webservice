@@ -589,6 +589,9 @@ export interface GroceryIngredient {
   updated_at: string
   contributors: number
   contributions_total: number
+  minimum: number
+  step: number
+  grams_per_unit: number | null
   needs_manual: boolean
   /** Preço/tamanho/unidade digitados pelo admin, quando o preço veio de embalagem. */
   sale_price: number | null
@@ -616,6 +619,7 @@ export interface GroceryIngredientPayload {
   unit?: GroceryUnit
   aliases?: string[]
   grams_per_unit?: number | null
+  step?: number
   minimum?: number | null
   group?: string
   food_ids?: string[]
@@ -721,4 +725,10 @@ export async function deleteGroceryIngredient(
     `/api/admin/grocery-ingredients/${encodeURIComponent(slug)}`,
     { method: 'DELETE' }
   )
+}
+
+export async function importIngredientMetadata(body: string, contentType: string): Promise<GroceryImportResult> {
+  return gatewayFetch<GroceryImportResult>('/api/admin/grocery-ingredients/import', {
+    method: 'POST', body, headers: { 'Content-Type': contentType },
+  })
 }
