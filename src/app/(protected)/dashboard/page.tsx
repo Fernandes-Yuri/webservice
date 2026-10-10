@@ -19,7 +19,7 @@ export default function DashboardPage() {
   useEffect(() => {
     async function checkMissing() {
       try {
-        const token = typeof window !== 'undefined' ? sessionStorage.getItem('admin_token') : null
+        const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
         const res = await fetch('/api/admin/grocery-prices/missing', {
           headers: {
             Authorization: token ? `Bearer ${token}` : '',

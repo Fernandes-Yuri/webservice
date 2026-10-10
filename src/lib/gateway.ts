@@ -551,58 +551,150 @@ export async function getFeatureUsageMetrics(
   )
 }
 
-// ---- Preços de Alimentos (Mercado Livre) --------------------------------
+// ---- Preços e catálogo de alimentos ---------------------------------------
 
-export interface GroceryPriceItem {
-  food_name: string
-  search_term: string
+/** Unidade de medição do ingrediente; a mesma aceita pelo catálogo. */
+export type GroceryUnit = 'kg' | 'L' | 'un'
+
+/**
+ * Origem do preço resolvido, na prioridade que o app também usa:
+ * manual (admin) > community (contribuições) > estimated (IPCA/CEAGESP) >
+ * unavailable (pendente de definição).
+ */
+export type GrocerySource = 'manual' | 'community' | 'estimated' | 'unavailable'
+
+export interface GroceryIngredient {
+  slug: string
+  name: string
+  unit: GroceryUnit
+  group: string
+  active: boolean
   price_avg: number | null
   price_min: number | null
   price_max: number | null
-  source: string
-  results_count: number
+  source: GrocerySource
   updated_at: string
+  contributors: number
+  contributions_total: number
   needs_manual: boolean
 }
 
 export interface GroceryPricesResponse {
   success: boolean
-  items: GroceryPriceItem[]
+  items: GroceryIngredient[]
   total: number
 }
 
 export interface GroceryMissingResponse {
   success: boolean
   total: number
-  items: GroceryPriceItem[]
+  items: GroceryIngredient[]
+}
+
+/** Campos aceitos pelo CRUD de ingredientes (nome e unidade na criação). */
+export interface GroceryIngredientPayload {
+  name?: string
+  unit?: GroceryUnit
+  aliases?: string[]
+  grams_per_unit?: number | null
+  minimum?: number | null
+  group?: string
+  food_ids?: string[]
+  active?: boolean
+}
+
+export interface GroceryIngredientMutation {
+  success: boolean
+  item: {
+    slug: string
+    name: string
+    unit: string
+    active: boolean
+    revision: number | null
+    details: Record<string, unknown>
+    avisos?: string[]
+  }
+}
+
+export interface GroceryImportResult {
+  importados: number
+  erros: number
+  detalhes: Array<Record<string, unknown>>
 }
 
 /**
- * Lista todos os itens do cache de preços (com e sem preço).
+ * Lista o catálogo de ingredientes com preço resolvido (pendentes primeiro).
  */
 export async function listGroceryPrices(): Promise<GroceryPricesResponse> {
   return gatewayFetch<GroceryPricesResponse>('/api/admin/grocery-prices')
 }
 
 /**
- * Lista apenas os itens que precisam de preço manual (needs_manual=true).
+ * Lista apenas os ingredientes sem preço resolvido.
  */
 export async function listGroceryMissing(): Promise<GroceryMissingResponse> {
   return gatewayFetch<GroceryMissingResponse>('/api/admin/grocery-prices/missing')
 }
 
 /**
- * Define um preço manual para um alimento.
+ * Define um preço manual para o ingrediente, sempre na unidade do catálogo.
  */
 export async function setGroceryPriceManual(
-  foodName: string,
+  slug: string,
   price: number
 ): Promise<{ success: boolean }> {
   return gatewayFetch<{ success: boolean }>(
-    `/api/admin/grocery-prices/${encodeURIComponent(foodName)}`,
+    `/api/admin/grocery-prices/ingredient/${encodeURIComponent(slug)}`,
     {
       method: 'PUT',
       body: JSON.stringify({ price }),
     }
+  )
+}
+
+/**
+ * Importa preços manuais em lote (CSV UTF-8 ou lista JSON), por slug ou nome.
+ */
+export async function importIngredientPrices(
+  body: string,
+  contentType: string
+): Promise<GroceryImportResult> {
+  return gatewayFetch<GroceryImportResult>(
+    '/api/admin/grocery-prices/import-ingredients',
+    { method: 'POST', body, headers: { 'Content-Type': contentType } }
+  )
+}
+
+/** Cria um ingrediente novo no catálogo da lista de compras. */
+export async function createGroceryIngredient(
+  payload: GroceryIngredientPayload
+): Promise<GroceryIngredientMutation> {
+  return gatewayFetch<GroceryIngredientMutation>('/api/admin/grocery-ingredients', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** Edita nome, unidade, metadados ou situação ativo/inativo do ingrediente. */
+export async function updateGroceryIngredient(
+  slug: string,
+  payload: GroceryIngredientPayload
+): Promise<GroceryIngredientMutation> {
+  return gatewayFetch<GroceryIngredientMutation>(
+    `/api/admin/grocery-ingredients/${encodeURIComponent(slug)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) }
+  )
+}
+
+/**
+ * Exclui o ingrediente definitivamente. O gateway recusa (409) quando há
+ * contribuições de usuários — nesse caso o caminho seguro é desativar.
+ */
+export async function deleteGroceryIngredient(
+  slug: string
+): Promise<GroceryIngredientMutation> {
+  return gatewayFetch<GroceryIngredientMutation>(
+    `/api/admin/grocery-ingredients/${encodeURIComponent(slug)}`,
+    { method: 'DELETE' }
   )
 }

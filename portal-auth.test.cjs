@@ -191,15 +191,18 @@ test('preços rejeitam entrada parcial e aceitam valor decimal', async () => {
   let saved
   const route = load('src/app/api/admin/grocery-prices/route.ts', {
     '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
-    '@/lib/gateway': { setGroceryPriceManual: async (name, price) => { saved = price; return { success: true } } },
+    '@/lib/gateway': { setGroceryPriceManual: async (slug, price) => { saved = { slug, price }; return { success: true } } },
+    '@/lib/grocery-gateway-error': load('src/lib/grocery-gateway-error.ts'),
   })
   for (const value of ['8abc', '8.50', -1, 1.234, 100000000]) {
-    const response = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ food_name: 'Arroz', price: value }) }))
+    const response = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ slug: 'arroz', price: value }) }))
     assert.equal(response.status, 400)
   }
-  const response = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ food_name: 'Arroz', price: 8.50 }) }))
+  const semSlug = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ price: 8.5 }) }))
+  assert.equal(semSlug.status, 400)
+  const response = await route.PUT(new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify({ slug: 'arroz', price: 8.5 }) }))
   assert.equal(response.status, 200)
-  assert.equal(saved, 8.50)
+  assert.deepEqual(saved, { slug: 'arroz', price: 8.5 })
 })
 
 test('segundo passo do login não cobra um novo desafio antirrobô', async () => {
@@ -358,4 +361,102 @@ test('ações de bloqueio utilizam rotas canônicas do gateway',async () => {
   assert.match(calls[1].url,/\/api\/admin\/blocked-ips\/203.0.113.5$/)
   assert.equal(calls[1].init.method,'DELETE')
   assert.match(calls[2].url,/\/api\/admin\/blocked-ips\/check\?ip=/)
+})
+
+// ---- Painel de preços e catálogo de alimentos ------------------------------
+
+function groceryMocks(overrides = {}) {
+  return {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
+    '@/lib/gateway': {},
+    '@/lib/grocery-gateway-error': load('src/lib/grocery-gateway-error.ts'),
+    ...overrides,
+  }
+}
+
+test('falha do gateway separa status e mensagem amigável', () => {
+  const { gatewayFailure } = load('src/lib/grocery-gateway-error.ts')
+  const failure = gatewayFailure(new Error('Gateway 409 em /api/x: {"detail":"Ingrediente com 3 contribuições"}'))
+  assert.equal(failure.status, 409)
+  assert.equal(failure.message, 'Ingrediente com 3 contribuições')
+  assert.equal(gatewayFailure(new Error('sem status')).status, 502)
+})
+
+test('importação em lote barra sessão inválida e repassa o corpo ao gateway', async () => {
+  let valid = false
+  const seen = []
+  const mocks = groceryMocks({
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid }) },
+    '@/lib/gateway': { importIngredientPrices: async (body, type) => { seen.push({ body, type }); return { importados: 1, erros: 0, detalhes: [] } } },
+  })
+  const route = load('src/app/api/admin/grocery-prices/import/route.ts', mocks)
+  const csv = 'slug,price\npao-frances,8.50\n'
+  const denied = await route.POST(new Request('http://localhost', { method: 'POST', body: csv, headers: { 'content-type': 'text/csv' } }))
+  assert.equal(denied.status, 401)
+  assert.equal(seen.length, 0)
+  valid = true
+  const empty = await route.POST(new Request('http://localhost', { method: 'POST', body: '   ', headers: { 'content-type': 'text/csv' } }))
+  assert.equal(empty.status, 400)
+  const ok = await route.POST(new Request('http://localhost', { method: 'POST', body: csv, headers: { 'content-type': 'text/csv' } }))
+  assert.equal(ok.status, 200)
+  assert.deepEqual(seen[0], { body: csv, type: 'text/csv' })
+})
+
+test('preço manual valida slug e valor e propaga a recusa do gateway', async () => {
+  const calls = []
+  const mocks = groceryMocks({
+    '@/lib/gateway': { setGroceryPriceManual: async (slug, price) => {
+      calls.push({ slug, price })
+      if (slug === 'bloqueado') throw new Error('Gateway 409 em /api/y: {"detail":"Item desativado"}')
+      return { success: true }
+    } },
+  })
+  const route = load('src/app/api/admin/grocery-prices/route.ts', mocks)
+  const put = (slug, price) => route.PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify({ slug, price }) }))
+  assert.equal((await put('pao', 0)).status, 400)
+  assert.equal((await put('', 8.5)).status, 400)
+  assert.equal((await put('pao', 8.555)).status, 400)
+  assert.equal((await put('pao', 8.5)).status, 200)
+  assert.deepEqual(calls[0], { slug: 'pao', price: 8.5 })
+  const refused = await put('bloqueado', 1)
+  assert.equal(refused.status, 409)
+  assert.equal((await refused.json()).message, 'Item desativado')
+})
+
+test('CRUD de ingredientes valida corpo e devolve avisos do gateway', async () => {
+  const calls = []
+  const mocks = groceryMocks({
+    '@/lib/gateway': {
+      updateGroceryIngredient: async (slug, payload) => { calls.push(['patch', slug, payload]); return { success: true, item: { slug, name: 'X', unit: 'kg', active: false, revision: 9, details: {}, avisos: ['Unidade alterada de kg para un'] } } },
+      deleteGroceryIngredient: async (slug) => { calls.push(['delete', slug]); return { success: true, item: { slug, name: 'X', unit: 'kg', active: false, revision: 10, details: {} } } },
+    },
+  })
+  const route = load('src/app/api/admin/grocery-ingredients/[slug]/route.ts', mocks)
+  const params = { params: Promise.resolve({ slug: 'pao' }) }
+  const empty = await route.PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({}) }), params)
+  assert.equal(empty.status, 422)
+  const ok = await route.PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ active: false }) }), params)
+  assert.equal((await ok.json()).item.avisos[0], 'Unidade alterada de kg para un')
+  const removed = await route.DELETE(new Request('http://localhost', { method: 'DELETE' }), params)
+  assert.equal(removed.status, 200)
+  assert.deepEqual(calls.map((c) => c[0]), ['patch', 'delete'])
+})
+
+test('criação de alimento exige sessão e repassa o payload', async () => {
+  let valid = false
+  const sent = []
+  const mocks = groceryMocks({
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid }) },
+    '@/lib/gateway': { createGroceryIngredient: async (payload) => { sent.push(payload); return { success: true, item: { slug: 'iogurte-de-coco', name: payload.name, unit: payload.unit, active: true, revision: 9, details: {} } } } },
+  })
+  const route = load('src/app/api/admin/grocery-ingredients/route.ts', mocks)
+  const payload = { name: 'Iogurte de Coco', unit: 'un', grams_per_unit: 170 }
+  const denied = await route.POST(new Request('http://localhost', { method: 'POST', body: JSON.stringify(payload) }))
+  assert.equal(denied.status, 401)
+  valid = true
+  const ok = await route.POST(new Request('http://localhost', { method: 'POST', body: JSON.stringify(payload) }))
+  assert.equal(ok.status, 200)
+  assert.equal((await ok.json()).item.slug, 'iogurte-de-coco')
+  assert.deepEqual(sent[0], payload)
+  assert.equal((await route.POST(new Request('http://localhost', { method: 'POST', body: '[]' }))).status, 422)
 })

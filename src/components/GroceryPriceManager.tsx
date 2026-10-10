@@ -1,36 +1,84 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  ShoppingBag,
   AlertTriangle,
   CheckCircle2,
-  Search,
-  RefreshCw,
-  Edit2,
   DollarSign,
-  TrendingUp,
-  Tag,
+  Edit2,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  Trash2,
+  Upload,
+  Users,
   X
 } from 'lucide-react'
 
-import type { GroceryPriceItem as GroceryItem } from '@/lib/gateway'
+import type {
+  GroceryIngredient,
+  GroceryIngredientPayload,
+  GrocerySource,
+  GroceryUnit
+} from '@/lib/gateway'
 
 /** Formata em Real no padrão pt-BR (vírgula decimal), ex.: R$ 7,50. */
 const fmtBRL = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`
 
+const UNIT_LABEL: Record<GroceryUnit, string> = { kg: 'por kg', L: 'por litro', un: 'por unidade' }
+
+const SOURCE_META: Record<GrocerySource, { label: string; className: string }> = {
+  manual: { label: 'Manual', className: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
+  community: { label: 'Comunidade', className: 'bg-sky-50 text-sky-700 border-sky-200/80' },
+  estimated: { label: 'Automático', className: 'bg-violet-50 text-violet-700 border-violet-200/80' },
+  unavailable: { label: 'Pendente', className: 'bg-slate-100 text-slate-500 border-slate-200' },
+}
+
+type FilterKey = 'all' | 'missing' | 'manual' | 'community' | 'estimated' | 'inactive'
+
+const EMPTY_FORM = {
+  name: '',
+  unit: 'kg' as GroceryUnit,
+  aliases: '',
+  grams_per_unit: '',
+  minimum: '',
+  group: '',
+}
+
 export default function GroceryPriceManager() {
-  const [items, setItems] = useState<GroceryItem[]>([])
+  const [items, setItems] = useState<GroceryIngredient[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<'all' | 'missing' | 'manual' | 'reference' | 'meli'>('all')
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const [notice, setNotice] = useState<string | null>(null)
 
-  // Estado do modal de edição manual
-  const [editingItem, setEditingItem] = useState<GroceryItem | null>(null)
+  // Modal de preço manual
+  const [priceItem, setPriceItem] = useState<GroceryIngredient | null>(null)
   const [priceInput, setPriceInput] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
+  const [savingPrice, setSavingPrice] = useState(false)
+
+  // Modal de ficha do ingrediente (criação e edição)
+  const [formOpen, setFormOpen] = useState(false)
+  const [formItem, setFormItem] = useState<GroceryIngredient | null>(null)
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [formActive, setFormActive] = useState(true)
+  const [savingForm, setSavingForm] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  // Exclusão
+  const [deleteItem, setDeleteItem] = useState<GroceryIngredient | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  // Importação em lote
+  const [importOpen, setImportOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState<string | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
 
   const fetchItems = async () => {
     setLoading(true)
@@ -38,13 +86,9 @@ export default function GroceryPriceManager() {
     try {
       const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
       const res = await fetch('/api/admin/grocery-prices', {
-        headers: {
-          Authorization: token ? `Bearer ${token}` : '',
-        },
+        headers: { Authorization: token ? `Bearer ${token}` : '' },
       })
-      if (!res.ok) {
-        throw new Error(`Erro ${res.status}: falha ao carregar alimentos`)
-      }
+      if (!res.ok) throw new Error(`Erro ${res.status}: falha ao carregar alimentos`)
       const data = await res.json()
       if (data.success && Array.isArray(data.data)) {
         setItems(data.data)
@@ -63,9 +107,19 @@ export default function GroceryPriceManager() {
     return () => clearTimeout(timer)
   }, [])
 
+  const flash = (message: string) => {
+    setNotice(message)
+    setTimeout(() => setNotice(null), 6000)
+  }
+
+  const authHeaders = () => {
+    const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
+    return { Authorization: token ? `Bearer ${token}` : '' }
+  }
+
   const handleSavePrice = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!editingItem) return
+    if (!priceItem) return
 
     const normalized = priceInput.trim().replace(',', '.')
     const priceNum = Number(normalized)
@@ -74,157 +128,282 @@ export default function GroceryPriceManager() {
       return
     }
 
-    setSaving(true)
+    setSavingPrice(true)
     try {
-      const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
-      const res = await fetch('/api/admin/grocery-prices', {
+      const res = await fetch(`/api/admin/grocery-prices`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: token ? `Bearer ${token}` : '',
-        },
-        body: JSON.stringify({
-          food_name: editingItem.food_name,
-          price: priceNum,
-        }),
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ slug: priceItem.slug, price: priceNum }),
       })
-
       const result = await res.json()
-      if (!res.ok || !result.success || !result.data?.success) {
-        throw new Error(`Erro ${res.status}: falha ao atualizar preço`)
+      if (!res.ok || !result.success) {
+        throw new Error(result.message || `Erro ${res.status}: falha ao atualizar preço`)
       }
-
-      setSaveSuccess(`Preço de "${editingItem.food_name}" salvo com sucesso!`)
-      setTimeout(() => setSaveSuccess(null), 4000)
-
-      // Atualiza na lista local
-      setItems((prev) =>
-        prev.map((it) =>
-          it.food_name === editingItem.food_name
-            ? {
-                ...it,
-                price_avg: priceNum,
-                price_min: priceNum,
-                price_max: priceNum,
-                source: 'manual',
-                needs_manual: false,
-                updated_at: new Date().toISOString(),
-              }
-            : it
-        )
-      )
-      setEditingItem(null)
+      flash(`Preço de "${priceItem.name}" salvo com sucesso!`)
+      setPriceItem(null)
       setPriceInput('')
       await fetchItems()
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Erro ao salvar preço')
     } finally {
-      setSaving(false)
+      setSavingPrice(false)
+    }
+  }
+
+  const openCreate = () => {
+    setFormItem(null)
+    setForm(EMPTY_FORM)
+    setFormActive(true)
+    setFormError(null)
+    setFormOpen(true)
+  }
+
+  const openEdit = (item: GroceryIngredient) => {
+    setFormItem(item)
+    setForm({
+      name: item.name,
+      unit: item.unit,
+      aliases: '',
+      grams_per_unit: '',
+      minimum: '',
+      group: item.group,
+    })
+    setFormActive(item.active)
+    setFormError(null)
+    setFormOpen(true)
+  }
+
+  const handleSaveForm = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingForm(true)
+    setFormError(null)
+    try {
+      const payload: GroceryIngredientPayload = {
+        group: form.group.trim() || undefined,
+      }
+      if (!formItem) {
+        payload.name = form.name.trim()
+        payload.unit = form.unit
+        if (form.aliases.trim()) {
+          payload.aliases = form.aliases.split(',').map((a) => a.trim()).filter(Boolean)
+        }
+        if (form.grams_per_unit) payload.grams_per_unit = Number(form.grams_per_unit)
+        if (form.minimum) payload.minimum = Number(form.minimum)
+      } else {
+        if (form.name.trim() !== formItem.name) payload.name = form.name.trim()
+        if (form.unit !== formItem.unit) payload.unit = form.unit
+        payload.active = formActive
+      }
+
+      const res = await fetch(
+        formItem ? `/api/admin/grocery-ingredients/${encodeURIComponent(formItem.slug)}` : '/api/admin/grocery-ingredients',
+        {
+          method: formItem ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(payload),
+        }
+      )
+      const result = await res.json()
+      if (!res.ok || !result.success) {
+        throw new Error(result.message || 'Não foi possível salvar o ingrediente.')
+      }
+      flash(formItem ? `"${result.item.name}" atualizado.` : `"${result.item.name}" adicionado ao catálogo.`)
+      if (Array.isArray(result.item.avisos) && result.item.avisos.length > 0) {
+        flash(result.item.avisos.join(' '))
+      }
+      setFormOpen(false)
+      await fetchItems()
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : 'Erro ao salvar ingrediente')
+    } finally {
+      setSavingForm(false)
+    }
+  }
+
+  const handleToggleActive = async (item: GroceryIngredient) => {
+    try {
+      const res = await fetch(`/api/admin/grocery-ingredients/${encodeURIComponent(item.slug)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ active: !item.active }),
+      })
+      const result = await res.json()
+      if (!res.ok || !result.success) throw new Error(result.message || 'Falha ao mudar a situação.')
+      flash(item.active ? `"${item.name}" desativado.` : `"${item.name}" reativado.`)
+      await fetchItems()
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Erro ao mudar a situação')
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!deleteItem) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      const res = await fetch(`/api/admin/grocery-ingredients/${encodeURIComponent(deleteItem.slug)}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      })
+      const result = await res.json()
+      if (!res.ok || !result.success) {
+        throw new Error(result.message || 'Não foi possível excluir.')
+      }
+      flash(`"${deleteItem.name}" excluído do catálogo.`)
+      setDeleteItem(null)
+      await fetchItems()
+    } catch (err: unknown) {
+      setDeleteError(err instanceof Error ? err.message : 'Erro ao excluir')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const handleImport = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const content = importText.trim()
+    if (!content) {
+      setImportError('Cole as linhas ou escolha um arquivo CSV.')
+      return
+    }
+    setImporting(true)
+    setImportError(null)
+    setImportResult(null)
+    try {
+      const contentType = content.startsWith('[') ? 'application/json' : 'text/csv'
+      const res = await fetch('/api/admin/grocery-prices/import', {
+        method: 'POST',
+        headers: { 'Content-Type': contentType, ...authHeaders() },
+        body: content,
+      })
+      const result = await res.json()
+      if (!res.ok || !result.success) {
+        throw new Error(result.message || 'Falha ao importar.')
+      }
+      const problemas: string[] = Array.isArray(result.detalhes)
+        ? result.detalhes.slice(0, 5).map((d: Record<string, unknown>) => String(d.erro || d.food_name || 'linha inválida'))
+        : []
+      setImportResult(
+        `${result.importados} preço(s) importado(s), ${result.erros} recusado(s).` +
+          (problemas.length ? ` Motivos: ${problemas.join(' | ')}` : '')
+      )
+      setImportText('')
+      await fetchItems()
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : 'Erro ao importar')
+    } finally {
+      setImporting(false)
     }
   }
 
   const stats = useMemo(() => {
-    const total = items.length
-    const missing = items.filter((i) => i.needs_manual || i.price_avg === null).length
-    const manual = items.filter((i) => i.source === 'manual').length
-    const reference = items.filter(
-      (i) => (i.source === 'referencia_nacional' || (i.source !== 'manual' && i.source !== 'meli')) && i.price_avg !== null
-    ).length
-    const meli = items.filter((i) => i.source === 'meli' && i.price_avg !== null).length
-    return { total, missing, manual, reference, meli }
+    const active = items.filter((i) => i.active)
+    const missing = active.filter((i) => i.needs_manual).length
+    const manual = active.filter((i) => i.source === 'manual').length
+    const community = active.filter((i) => i.source === 'community').length
+    const estimated = active.filter((i) => i.source === 'estimated').length
+    const inactive = items.filter((i) => !i.active).length
+    return { total: active.length, missing, manual, community, estimated, inactive }
   }, [items])
 
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
+  const visibleItems = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    const filtered = items.filter((item) => {
       const matchesSearch =
-        item.food_name.toLowerCase().includes(search.toLowerCase()) ||
-        item.search_term.toLowerCase().includes(search.toLowerCase())
-
+        !term ||
+        item.name.toLowerCase().includes(term) ||
+        item.slug.includes(term) ||
+        item.group.toLowerCase().includes(term)
       if (!matchesSearch) return false
-
-      if (filter === 'missing') return item.needs_manual || item.price_avg === null
+      if (filter === 'inactive') return !item.active
+      if (!item.active) return false
+      if (filter === 'missing') return item.needs_manual
       if (filter === 'manual') return item.source === 'manual'
-      if (filter === 'reference') {
-        return (item.source === 'referencia_nacional' || (item.source !== 'manual' && item.source !== 'meli')) && item.price_avg !== null
-      }
-      if (filter === 'meli') return item.source === 'meli' && item.price_avg !== null
+      if (filter === 'community') return item.source === 'community'
+      if (filter === 'estimated') return item.source === 'estimated'
       return true
+    })
+    // Pendentes primeiro, depois ordem alfabética: é o que o operador corrige.
+    return [...filtered].sort((a, b) => {
+      if (a.needs_manual !== b.needs_manual) return a.needs_manual ? -1 : 1
+      return a.name.localeCompare(b.name, 'pt-BR')
     })
   }, [items, search, filter])
 
+  const filterButton = (key: FilterKey, label: string, count: number, tone: string) => (
+    <button
+      onClick={() => setFilter(key)}
+      className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+        filter === key ? tone : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+      }`}
+    >
+      {label} ({count})
+    </button>
+  )
+
   return (
     <div className="space-y-6">
-      {/* Mensagem de sucesso */}
-      {saveSuccess && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-900 shadow-sm animate-fade-in">
+      {notice && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-900 shadow-sm">
           <CheckCircle2 size={18} className="text-emerald-600 flex-shrink-0" />
-          <span>{saveSuccess}</span>
+          <span>{notice}</span>
         </div>
       )}
 
-      {/* Cards de Métricas */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+      {/* Cards de métricas */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Total de Alimentos</span>
-            <div className="rounded-xl bg-slate-50 p-2 text-slate-600">
-              <ShoppingBag size={18} />
-            </div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Ativos</span>
+            <ShoppingBag size={16} className="text-slate-400" />
           </div>
-          <p className="mt-3 text-2xl font-bold text-slate-900">{stats.total}</p>
-          <p className="mt-1 text-xs text-slate-500">Mapeados para a lista de compras</p>
+          <p className="mt-2 text-2xl font-bold text-slate-900">{stats.total}</p>
         </div>
-
-        <div className={`rounded-2xl border p-5 shadow-sm transition ${
-          stats.missing > 0 ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200/80 bg-white'
-        }`}>
+        <div className={`rounded-2xl border p-4 shadow-sm ${stats.missing > 0 ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200/80 bg-white'}`}>
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">Sem Preço (Pendentes)</span>
-            <div className={`rounded-xl p-2 ${stats.missing > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-50 text-slate-600'}`}>
-              <AlertTriangle size={18} />
-            </div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">Sem preço</span>
+            <AlertTriangle size={16} className={stats.missing > 0 ? 'text-amber-600' : 'text-slate-400'} />
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <p className="text-2xl font-bold text-amber-950">{stats.missing}</p>
-            {stats.missing > 0 && (
-              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
-                Atenção
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-amber-700">Necessitam de valor manual</p>
+          <p className="mt-2 text-2xl font-bold text-amber-950">{stats.missing}</p>
         </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Mercado Livre</span>
-            <div className="rounded-xl bg-blue-50 p-2 text-blue-600">
-              <TrendingUp size={18} />
-            </div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Manual</span>
+            <DollarSign size={16} className="text-emerald-600" />
           </div>
-          <p className="mt-3 text-2xl font-bold text-slate-900">{stats.meli}</p>
-          <p className="mt-1 text-xs text-slate-500">Médias obtidas automaticamente</p>
+          <p className="mt-2 text-2xl font-bold text-slate-900">{stats.manual}</p>
         </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Preço Manual</span>
-            <div className="rounded-xl bg-emerald-50 p-2 text-emerald-600">
-              <DollarSign size={18} />
-            </div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Comunidade</span>
+            <Users size={16} className="text-sky-600" />
           </div>
-          <p className="mt-3 text-2xl font-bold text-slate-900">{stats.manual}</p>
-          <p className="mt-1 text-xs text-slate-500">Definidos pela administração</p>
+          <p className="mt-2 text-2xl font-bold text-slate-900">{stats.community}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Automático</span>
+            <RefreshCw size={16} className="text-violet-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-slate-900">{stats.estimated}</p>
+          <p className="mt-1 text-[11px] text-slate-500">IPCA + cotações públicas</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Inativos</span>
+            <Power size={16} className="text-slate-400" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-slate-900">{stats.inactive}</p>
         </div>
       </div>
 
-      {/* Barra de Filtros e Busca */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm md:flex-row md:items-center md:justify-between">
+      {/* Busca, filtros e ações */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm xl:flex-row xl:items-center">
         <div className="relative flex-1">
           <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            placeholder="Buscar por alimento ou termo de busca..."
+            placeholder="Buscar por alimento, slug ou grupo..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-4 text-sm text-slate-800 placeholder-slate-400 transition focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
@@ -232,227 +411,185 @@ export default function GroceryPriceManager() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {filterButton('all', 'Todos', stats.total, 'bg-[#00A884] text-white')}
+          {filterButton('missing', 'Sem preço', stats.missing, 'bg-amber-600 text-white')}
+          {filterButton('manual', 'Manual', stats.manual, 'bg-emerald-600 text-white')}
+          {filterButton('community', 'Comunidade', stats.community, 'bg-sky-600 text-white')}
+          {filterButton('estimated', 'Automático', stats.estimated, 'bg-violet-600 text-white')}
+          {filterButton('inactive', 'Inativos', stats.inactive, 'bg-slate-700 text-white')}
           <button
-            onClick={() => setFilter('all')}
-            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-              filter === 'all'
-                ? 'bg-[#00A884] text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            Todos ({stats.total})
-          </button>
-          <button
-            onClick={() => setFilter('missing')}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-              filter === 'missing'
-                ? 'bg-amber-600 text-white'
-                : 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
-            }`}
-          >
-            <AlertTriangle size={14} />
-            Sem Preço ({stats.missing})
-          </button>
-          <button
-            onClick={() => setFilter('meli')}
-            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-              filter === 'meli'
-                ? 'bg-blue-600 text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            Mercado Livre ({stats.meli})
-          </button>
-          <button onClick={() => setFilter('reference')}
-            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${filter === 'reference' ? 'bg-[#00A884] text-white' : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
-            Referência nacional ({stats.reference})
-          </button>
-          <button
-            onClick={() => setFilter('manual')}
-            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-              filter === 'manual'
-                ? 'bg-emerald-600 text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            Manual ({stats.manual})
-          </button>
-          <button
-            onClick={fetchItems}
+            onClick={() => { void fetchItems() }}
             disabled={loading}
-            title="Recarregar tabela"
-            className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 disabled:opacity-50"
+            title="Recarregar lista"
+            className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 disabled:opacity-50"
           >
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+          </button>
+          <button
+            onClick={() => { setImportOpen(true); setImportResult(null); setImportError(null) }}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            <Upload size={14} />
+            Importar preços
+          </button>
+          <button
+            onClick={openCreate}
+            className="flex items-center gap-1.5 rounded-xl bg-[#00A884] px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#008f70]"
+          >
+            <Plus size={14} />
+            Adicionar alimento
           </button>
         </div>
       </div>
 
-      {/* Tabela de Preços */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-        {loading ? (
-          <div className="flex min-h-[300px] flex-col items-center justify-center p-8 text-center">
-            <RefreshCw size={32} className="animate-spin text-[#00A884]" />
-            <p className="mt-3 text-sm font-semibold text-slate-700">Carregando catálogo de alimentos...</p>
-          </div>
-        ) : error ? (
-          <div className="flex min-h-[300px] flex-col items-center justify-center p-8 text-center">
-            <AlertTriangle size={32} className="text-red-500" />
-            <p className="mt-3 text-sm font-bold text-red-900">Falha ao carregar catálogo</p>
-            <p className="mt-1 text-xs text-slate-500">{error}</p>
-            <button
-              onClick={fetchItems}
-              className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
-            >
-              Tentar novamente
-            </button>
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="flex min-h-[240px] flex-col items-center justify-center p-8 text-center">
-            <ShoppingBag size={32} className="text-slate-300" />
-            <p className="mt-3 text-sm font-semibold text-slate-700">Nenhum alimento encontrado</p>
-            <p className="mt-1 text-xs text-slate-400">Verifique a busca ou o filtro selecionado.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-5 py-3.5">Alimento</th>
-                  <th className="px-5 py-3.5">Termo Mercado Livre</th>
-                  <th className="whitespace-nowrap px-5 py-3.5">Preço Médio</th>
-                  <th className="whitespace-nowrap px-5 py-3.5">Faixa (Mín – Máx)</th>
-                  <th className="px-5 py-3.5">Origem</th>
-                  <th className="px-5 py-3.5">Amostras MELI</th>
-                  <th className="px-5 py-3.5">Última atualização</th>
-                  <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">Ação</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredItems.map((item) => {
-                  const hasPrice = item.price_avg !== null && item.price_avg > 0
-                  const min = item.price_min
-                  const max = item.price_max
-                  const avg = item.price_avg
-                  const hasRange = min !== null && max !== null && avg !== null && min > 0 && max > 0
-                  const sameValue = hasRange && min === max
-                  // Posicao da media dentro da faixa (0% = min, 100% = max).
-                  const avgPct = hasRange && max > min
-                    ? Math.min(100, Math.max(0, ((avg - min) / (max - min)) * 100))
-                    : 50
-                  return (
-                    <tr key={item.food_name} className="transition hover:bg-slate-50/50">
-                      <td className="px-5 py-4 font-semibold text-slate-900">
-                        {item.food_name}
-                      </td>
-                      <td className="px-5 py-4 text-xs text-slate-500">
-                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                          <Tag size={10} />
-                          {item.search_term}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 font-bold">
-                        {hasPrice ? (
-                          <span className="whitespace-nowrap text-slate-900 tabular-nums">
-                            {fmtBRL(item.price_avg as number)}
-                          </span>
-                        ) : (
-                          <span className="text-xs font-semibold text-amber-700">— Sem preço</span>
-                        )}
-                      </td>
-                      <td className="px-5 py-4">
-                        {hasRange ? (
-                          <div className="whitespace-nowrap">
-                            <span className="text-xs font-semibold tabular-nums text-slate-700">
-                              {sameValue ? fmtBRL(min as number) : (
-                                <>
-                                  {fmtBRL(min as number)} <span className="font-normal text-slate-400">–</span> {fmtBRL(max as number)}
-                                </>
-                              )}
-                            </span>
-                            {!sameValue && (
-                              <div
-                                className="relative mt-1.5 h-1.5 w-28 rounded-full bg-slate-200"
-                                title={`Média: ${fmtBRL(avg as number)}`}
-                              >
-                                <span
-                                  className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#00A884] ring-2 ring-white"
-                                  style={{ left: `${avgPct}%` }}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td className="px-5 py-4">
-                        {item.source === 'manual' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-200/80">
-                            Manual
-                          </span>
-                        ) : hasPrice && item.source === 'meli' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 border border-blue-200/80">
-                            Mercado Livre
-                          </span>
-                        ) : hasPrice ? (
-                          <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">Referência nacional</span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
-                            Pendente
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-4 text-xs text-slate-600">{item.results_count ?? 0}</td>
-                      <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-600">{item.updated_at ? new Date(item.updated_at).toLocaleString('pt-BR') : 'Ainda não atualizado'}</td>
-                      <td className="px-5 py-4">
-                        {item.needs_manual || !hasPrice ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 border border-amber-200">
-                            <AlertTriangle size={12} className="text-amber-600" />
-                            Pendente
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-                            <CheckCircle2 size={12} className="text-emerald-600" />
-                            Atualizado
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-4 text-right">
-                        <button
-                          onClick={() => {
-                            setEditingItem(item)
-                            setPriceInput(item.price_avg ? item.price_avg.toFixed(2).replace('.', ',') : '')
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-[#00A884] hover:bg-emerald-50 hover:text-[#007A60]"
-                        >
-                          <Edit2 size={13} />
-                          {hasPrice ? 'Editar' : 'Definir'}
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {/* Lista em cards: nada de rolagem horizontal */}
+      {loading ? (
+        <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-8 text-center">
+          <RefreshCw size={32} className="animate-spin text-[#00A884]" />
+          <p className="mt-3 text-sm font-semibold text-slate-700">Carregando catálogo de alimentos...</p>
+        </div>
+      ) : error ? (
+        <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-8 text-center">
+          <AlertTriangle size={32} className="text-red-500" />
+          <p className="mt-3 text-sm font-bold text-red-900">Falha ao carregar catálogo</p>
+          <p className="mt-1 text-xs text-slate-500">{error}</p>
+          <button
+            onClick={() => { void fetchItems() }}
+            className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div className="flex min-h-[240px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-8 text-center">
+          <ShoppingBag size={32} className="text-slate-300" />
+          <p className="mt-3 text-sm font-semibold text-slate-700">Nenhum alimento encontrado</p>
+          <p className="mt-1 text-xs text-slate-400">Verifique a busca ou o filtro selecionado.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {visibleItems.map((item) => {
+            const hasPrice = item.price_avg !== null && item.price_avg > 0
+            const min = item.price_min
+            const max = item.price_max
+            const avg = item.price_avg
+            const hasRange = min !== null && max !== null && avg !== null && min > 0 && max > 0
+            const sameValue = hasRange && min === max
+            const avgPct = hasRange && max > min
+              ? Math.min(100, Math.max(0, ((avg - min) / (max - min)) * 100))
+              : 50
+            const source = SOURCE_META[item.source] || SOURCE_META.unavailable
+            return (
+              <article
+                key={item.slug}
+                className={`flex flex-col rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition hover:shadow-md ${item.active ? '' : 'opacity-60'}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="break-words text-sm font-bold text-slate-900">{item.name}</h3>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500">{item.group || 'Sem grupo'} · {item.slug}</p>
+                  </div>
+                  <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold uppercase text-slate-600">
+                    {item.unit}
+                  </span>
+                </div>
 
-      {/* Modal de Definição de Preço Manual */}
-      {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-fade-in">
+                <div className="mt-3">
+                  {hasPrice ? (
+                    <p className="text-xl font-bold tabular-nums text-slate-900">
+                      {fmtBRL(avg as number)}
+                      <span className="ml-1 text-[11px] font-semibold text-slate-400">{UNIT_LABEL[item.unit]}</span>
+                    </p>
+                  ) : (
+                    <p className="text-sm font-semibold text-amber-700">Sem preço definido</p>
+                  )}
+                  {hasRange && !sameValue && (
+                    <div className="relative mt-2 h-1.5 w-full rounded-full bg-slate-200">
+                      <span
+                        className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#00A884] ring-2 ring-white"
+                        style={{ left: `${avgPct}%` }}
+                        title={`Média: ${fmtBRL(avg as number)}`}
+                      />
+                    </div>
+                  )}
+                  {hasRange && (
+                    <p className="mt-1 text-[11px] tabular-nums text-slate-500">
+                      {sameValue ? 'valor fixo' : `${fmtBRL(min as number)} – ${fmtBRL(max as number)}`}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${source.className}`}>
+                    {source.label}
+                  </span>
+                  {!item.active && (
+                    <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                      Inativo
+                    </span>
+                  )}
+                  {item.contributors > 0 && (
+                    <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                      {item.contributors} pessoas
+                    </span>
+                  )}
+                  {item.updated_at && (
+                    <span className="text-[10px] text-slate-400">
+                      {new Date(item.updated_at).toLocaleDateString('pt-BR')}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                  <button
+                    onClick={() => { setPriceItem(item); setPriceInput(item.price_avg ? item.price_avg.toFixed(2).replace('.', ',') : '') }}
+                    className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-[#00A884] hover:bg-emerald-50 hover:text-[#007A60]"
+                  >
+                    <DollarSign size={12} />
+                    {hasPrice ? 'Preço' : 'Definir preço'}
+                  </button>
+                  <button
+                    onClick={() => openEdit(item)}
+                    className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    <Edit2 size={12} />
+                    Ficha
+                  </button>
+                  <button
+                    onClick={() => { void handleToggleActive(item) }}
+                    className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    <Power size={12} />
+                    {item.active ? 'Desativar' : 'Ativar'}
+                  </button>
+                  <button
+                    onClick={() => { setDeleteItem(item); setDeleteError(null) }}
+                    disabled={item.contributions_total > 0}
+                    title={item.contributions_total > 0
+                      ? `Bloqueado: ${item.contributions_total} contribuição(ões) de usuários. Desative em vez de excluir.`
+                      : 'Excluir definitivamente'}
+                    className="ml-auto flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-red-600 transition hover:border-red-200 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Trash2 size={12} />
+                    Excluir
+                  </button>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Modal de preço manual */}
+      {priceItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
                 <h3 className="text-base font-bold text-slate-950">Definir Preço Manual</h3>
-                <p className="mt-0.5 text-xs text-slate-500">{editingItem.food_name}</p>
+                <p className="mt-0.5 text-xs text-slate-500">{priceItem.name}</p>
               </div>
-              <button
-                onClick={() => setEditingItem(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
+              <button onClick={() => setPriceItem(null)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -460,12 +597,10 @@ export default function GroceryPriceManager() {
             <form onSubmit={handleSavePrice} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Preço de Referência (R$)
+                  Preço de referência ({UNIT_LABEL[priceItem.unit]})
                 </label>
                 <div className="relative mt-1.5">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
-                    R$
-                  </span>
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">R$</span>
                   <input
                     type="text"
                     required
@@ -477,32 +612,244 @@ export default function GroceryPriceManager() {
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  Este valor substitui a média, o mínimo e o máximo de referência do item. Atualizações automáticas do Mercado Livre preservam o valor manual.
+                  O valor vale para 1 {priceItem.unit} de {priceItem.name} e substitui a estimativa automática.
+                  Atualizações de referência não sobrescrevem preço manual.
                 </p>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setEditingItem(null)}
-                  disabled={saving}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                >
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-2">
+                <button type="button" onClick={() => setPriceItem(null)} disabled={savingPrice}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
                   Cancelar
                 </button>
+                <button type="submit" disabled={savingPrice}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00A884] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#008f70] disabled:opacity-50">
+                  {savingPrice ? (<><RefreshCw size={14} className="animate-spin" /> Salvando...</>) : 'Salvar Preço'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de ficha do ingrediente (criar / editar) */}
+      {formOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-950">
+                  {formItem ? 'Editar alimento' : 'Adicionar alimento'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {formItem ? formItem.slug : 'Entra na lista de compras e no catálogo do app'}
+                </p>
+              </div>
+              <button onClick={() => setFormOpen(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveForm} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Nome</label>
+                <input
+                  type="text"
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                  placeholder="Ex: Iogurte de Coco"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Unidade</label>
+                  <select
+                    value={form.unit}
+                    onChange={(e) => setForm({ ...form, unit: e.target.value as GroceryUnit })}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                  >
+                    <option value="kg">Quilograma (kg)</option>
+                    <option value="L">Litro (L)</option>
+                    <option value="un">Unidade (un)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Grupo</label>
+                  <input
+                    type="text"
+                    value={form.group}
+                    onChange={(e) => setForm({ ...form, group: e.target.value })}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                    placeholder="Ex: padaria"
+                  />
+                </div>
+              </div>
+
+              {!formItem && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Sinônimos (separados por vírgula)</label>
+                    <input
+                      type="text"
+                      value={form.aliases}
+                      onChange={(e) => setForm({ ...form, aliases: e.target.value })}
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                      placeholder="Ex: iogurte vegano, iogurte de coco natural"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Ajudam a reconhecer o item nas contribuições dos usuários e em preços antigos.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">Gramas por unidade</label>
+                      <input
+                        type="number" min="0.01" step="0.01"
+                        value={form.grams_per_unit}
+                        onChange={(e) => setForm({ ...form, grams_per_unit: e.target.value })}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                        placeholder="Ex: 170"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">Quantidade mínima</label>
+                      <input
+                        type="number" min="0.01" step="0.01"
+                        value={form.minimum}
+                        onChange={(e) => setForm({ ...form, minimum: e.target.value })}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                        placeholder="Ex: 1"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {formItem && (
+                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={formActive}
+                    onChange={(e) => setFormActive(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#00A884] focus:ring-[#00A884]"
+                  />
+                  Ativo na lista de compras e no app
+                </label>
+              )}
+
+              {formError && (
+                <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">{formError}</p>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-2">
+                <button type="button" onClick={() => setFormOpen(false)} disabled={savingForm}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  Cancelar
+                </button>
+                <button type="submit" disabled={savingForm}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00A884] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#008f70] disabled:opacity-50">
+                  {savingForm ? (<><RefreshCw size={14} className="animate-spin" /> Salvando...</>) : (formItem ? 'Salvar alterações' : 'Adicionar')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de confirmação de exclusão */}
+      {deleteItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-950">Excluir alimento</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              Vai remover <span className="font-bold text-slate-900">{deleteItem.name}</span> do catálogo e da lista de compras.
+              Esta ação não pode ser desfeita.
+            </p>
+            {deleteError && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                <p>{deleteError}</p>
                 <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00A884] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#008f70] disabled:opacity-50"
+                  onClick={() => { setDeleteItem(null); void handleToggleActive(deleteItem) }}
+                  className="mt-2 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
                 >
-                  {saving ? (
-                    <>
-                      <RefreshCw size={14} className="animate-spin" />
-                      Salvando...
-                    </>
-                  ) : (
-                    'Salvar Preço'
-                  )}
+                  Desativar em vez de excluir
+                </button>
+              </div>
+            )}
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button onClick={() => setDeleteItem(null)} disabled={deleting}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                Cancelar
+              </button>
+              <button onClick={() => { void handleDelete() }} disabled={deleting}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-700 disabled:opacity-50">
+                {deleting ? (<><RefreshCw size={14} className="animate-spin" /> Excluindo...</>) : 'Excluir'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de importação em lote */}
+      {importOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-950">Importar preços em lote</h3>
+                <p className="mt-0.5 text-xs text-slate-500">Um preço por linha, sempre na unidade do catálogo</p>
+              </div>
+              <button onClick={() => setImportOpen(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleImport} className="mt-4 space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
+                <p className="font-bold text-slate-700">Formato aceito</p>
+                <p className="mt-1 font-mono">slug,preço · pao-frances,8.50</p>
+                <p className="mt-0.5 font-mono">nome,preço · Pão de Queijo,32.90</p>
+                <p className="mt-1">Também aceita lista JSON e até 5000 linhas. O preço é por {UNIT_LABEL.kg.replace('por ', '')}, litro ou unidade conforme o item.</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Cole as linhas ou escolha um arquivo CSV</label>
+                <textarea
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  rows={8}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-xs text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                  placeholder={'slug,price\npao-frances,8.50\nfeijao-carioca,9.90'}
+                />
+                <input
+                  type="file"
+                  accept=".csv,.json,text/csv,application/json"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    if (file) setImportText(await file.text())
+                  }}
+                  className="mt-2 block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
+                />
+              </div>
+
+              {importResult && (
+                <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">{importResult}</p>
+              )}
+              {importError && (
+                <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">{importError}</p>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-2">
+                <button type="button" onClick={() => setImportOpen(false)} disabled={importing}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  Fechar
+                </button>
+                <button type="submit" disabled={importing || !importText.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00A884] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#008f70] disabled:opacity-50">
+                  {importing ? (<><RefreshCw size={14} className="animate-spin" /> Importando...</>) : 'Importar'}
                 </button>
               </div>
             </form>
