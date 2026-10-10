@@ -40,11 +40,27 @@ const SALE_UNIT_LABEL: Record<GrocerySaleUnit, string> = {
   kg: 'kg', g: 'g', L: 'L', ml: 'ml', un: 'un', dz: 'dúzia',
 }
 
-const SOURCE_META: Record<GrocerySource, { label: string; className: string }> = {
-  manual: { label: 'Manual', className: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
-  community: { label: 'Comunidade', className: 'bg-sky-50 text-sky-700 border-sky-200/80' },
-  estimated: { label: 'Automático', className: 'bg-violet-50 text-violet-700 border-violet-200/80' },
-  unavailable: { label: 'Pendente', className: 'bg-slate-100 text-slate-500 border-slate-200' },
+const SOURCE_META: Record<GrocerySource, { label: string; className: string; hint: string }> = {
+  manual: {
+    label: 'Manual',
+    className: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    hint: 'Preço digitado por você. Prioridade máxima: não é sobrescrito por atualização automática nem pela comunidade.',
+  },
+  community: {
+    label: 'Comunidade',
+    className: 'bg-sky-50 text-sky-700 border-sky-200/80',
+    hint: 'Média dos preços enviados pelos usuários do app. Precisa de no mínimo 5 contribuições para virar preço. Perde para o Manual.',
+  },
+  estimated: {
+    label: 'Automático',
+    className: 'bg-violet-50 text-violet-700 border-violet-200/80',
+    hint: 'Estimativa do sistema: IPCA + cotações públicas (CEAGESP/PROCON). É um chute informado, não preço de prateleira — confira antes de usar.',
+  },
+  unavailable: {
+    label: 'Pendente',
+    className: 'bg-slate-100 text-slate-500 border-slate-200',
+    hint: 'Sem preço: nenhuma das três fontes tem valor válido. Toque em "Definir preço" para colar o valor da prateleira.',
+  },
 }
 
 type FilterKey = 'all' | 'missing' | 'manual' | 'community' | 'estimated' | 'inactive'
@@ -620,7 +636,10 @@ export default function GroceryPriceManager() {
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${source.className}`}>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${source.className}`}
+                    title={source.hint}
+                  >
                     {source.label}
                   </span>
                   {!item.active && (
@@ -825,6 +844,9 @@ export default function GroceryPriceManager() {
                     <option value="L">Litro (L)</option>
                     <option value="un">Unidade (un)</option>
                   </select>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Como o preço é referenciado: <b>kg</b> = pesado, <b>L</b> = líquido, <b>un</b> = peça (1 ovo, 1 pão).
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Grupo</label>
@@ -835,6 +857,10 @@ export default function GroceryPriceManager() {
                     className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
                     placeholder="Ex: padaria"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Agrupa variantes do mesmo alimento (ex.: aveia) para o planejamento semanal não repetir o item.
+                    É plano B: se o alimento já tiver categoria própria, esta não é usada.
+                  </p>
                 </div>
               </div>
 
@@ -858,8 +884,12 @@ export default function GroceryPriceManager() {
                       <label className="block text-xs font-semibold text-slate-700">Passo de compra</label>
                       <input type="number" min="1" max="100000" step="1" value={form.step}
                         onChange={(e) => setForm({ ...form, step: e.target.value })}
+                        placeholder={form.unit === 'kg' ? 'Ex: 50' : form.unit === 'L' ? 'Ex: 500' : 'Ex: 1'}
                         className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900" />
-                      <p className="mt-1 text-[11px] text-slate-500">Em gramas para kg. Prefira mínimo múltiplo do passo.</p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        De quanto em quanto a lista arredonda <b>para cima</b>. Em gramas para kg, mL para L, peças para un.
+                        Ex.: passo 1000 = só compra de 1 em 1 kg. Prefira que a quantidade mínima seja múltipla do passo.
+                      </p>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">Gramas por unidade</label>
@@ -870,6 +900,10 @@ export default function GroceryPriceManager() {
                         className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
                         placeholder="Ex: 170"
                       />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Só para itens em <b>un</b>: o peso de uma peça (ovo = 50, lata de atum = 170).
+                        Sem isso o app não transforma as gramas da receita em quantas unidades comprar.
+                      </p>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">Quantidade mínima</label>
@@ -878,8 +912,12 @@ export default function GroceryPriceManager() {
                         value={form.minimum}
                         onChange={(e) => setForm({ ...form, minimum: e.target.value })}
                         className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
-                        placeholder="Ex: 1"
+                        placeholder={form.unit === 'kg' ? 'Ex: 50 g' : form.unit === 'L' ? 'Ex: 500 mL' : 'Ex: 1 peça'}
                       />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Piso da lista de compras: nunca fica abaixo disso, mesmo que a receita peça menos.
+                        Mesma medida do passo (g, mL ou peça).
+                      </p>
                     </div>
                   </div>
                 </>
