@@ -20,6 +20,7 @@ import {
 import type {
   GroceryIngredient,
   GroceryIngredientPayload,
+  GrocerySaleUnit,
   GrocerySource,
   GroceryUnit
 } from '@/lib/gateway'
@@ -27,7 +28,14 @@ import type {
 /** Formata em Real no padrão pt-BR (vírgula decimal), ex.: R$ 7,50. */
 const fmtBRL = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`
 
+/** Formata a quantidade da embalagem sem forçar casas decimais: 300, 1,5. */
+const trimNumber = (value: number) => String(value).replace('.', ',')
+
 const UNIT_LABEL: Record<GroceryUnit, string> = { kg: 'por kg', L: 'por litro', un: 'por unidade' }
+
+const SALE_UNIT_LABEL: Record<GrocerySaleUnit, string> = {
+  kg: 'kg', g: 'g', L: 'L', ml: 'ml', un: 'un', dz: 'dúzia',
+}
 
 const SOURCE_META: Record<GrocerySource, { label: string; className: string }> = {
   manual: { label: 'Manual', className: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
@@ -59,6 +67,10 @@ export default function GroceryPriceManager() {
   const [priceItem, setPriceItem] = useState<GroceryIngredient | null>(null)
   const [priceInput, setPriceInput] = useState('')
   const [savingPrice, setSavingPrice] = useState(false)
+  // Modo embalagem: preço informado como o item é vendido (ex.: R$ 12,90 / 300 g)
+  const [saleMode, setSaleMode] = useState(false)
+  const [saleSize, setSaleSize] = useState('')
+  const [saleUnit, setSaleUnit] = useState<GrocerySaleUnit>('g')
 
   // Modal de ficha do ingrediente (criação e edição)
   const [formOpen, setFormOpen] = useState(false)
@@ -117,6 +129,42 @@ export default function GroceryPriceManager() {
     return { Authorization: token ? `Bearer ${token}` : '' }
   }
 
+  /** Abre o modal de preço já com a embalagem registrada, quando houver. */
+  const openPriceModal = (item: GroceryIngredient) => {
+    setPriceItem(item)
+    // No modo embalagem o campo principal recebe o preço do pacote; sem modo,
+    // o preço normalizado, como sempre.
+    setPriceInput(item.sale_price
+      ? item.sale_price.toFixed(2).replace('.', ',')
+      : item.price_avg ? item.price_avg.toFixed(2).replace('.', ',') : '')
+    const hasPack = Boolean(item.sale_unit && item.sale_size)
+    setSaleMode(hasPack)
+    setSaleSize(hasPack && item.sale_size ? String(item.sale_size).replace('.', ',') : '')
+    setSaleUnit(item.sale_unit ?? saleOptionsFor(item.unit)[0])
+  }
+
+  const closePriceModal = () => {
+    setPriceItem(null)
+    setPriceInput('')
+    setSaleMode(false)
+    setSaleSize('')
+  }
+
+  /**
+   * Converte a embalagem para a unidade canônica do item, igual ao backend:
+   * g e ml são frações de kg e L; dz equivale a 12 unidades. A unidade já
+   * chega restrita às opções da dimensão certa pelo select.
+   */
+  const saleFactor = (size: number, unit: GrocerySaleUnit): number => {
+    if (unit === 'g' || unit === 'ml') return size / 1000
+    if (unit === 'dz') return size * 12
+    return size
+  }
+
+  /** Unidades de venda que fazem sentido para a unidade canônica do item. */
+  const saleOptionsFor = (canonical: GroceryUnit): GrocerySaleUnit[] =>
+    canonical === 'kg' ? ['g', 'kg'] : canonical === 'L' ? ['ml', 'L'] : ['un', 'dz']
+
   const handleSavePrice = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!priceItem) return
@@ -128,20 +176,39 @@ export default function GroceryPriceManager() {
       return
     }
 
+    let sale: { sale_price: number; sale_size: number; sale_unit: GrocerySaleUnit } | null = null
+    let price = priceNum
+    if (saleMode) {
+      const sizeRaw = saleSize.trim().replace(',', '.')
+      const sizeNum = Number(sizeRaw)
+      if (!/^\d+(\.\d{1,3})?$/.test(sizeRaw) || !Number.isFinite(sizeNum) || sizeNum <= 0) {
+        alert('Informe o tamanho da embalagem maior que zero.')
+        return
+      }
+      const factor = saleFactor(sizeNum, saleUnit)
+      price = Number((priceNum / factor).toFixed(2))
+      if (!Number.isFinite(price) || price <= 0 || price > 99999999.99) {
+        alert('Esse preço por embalagem converte para um valor fora do intervalo aceito.')
+        return
+      }
+      sale = { sale_price: priceNum, sale_size: sizeNum, sale_unit: saleUnit }
+    }
+
     setSavingPrice(true)
     try {
       const res = await fetch(`/api/admin/grocery-prices`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ slug: priceItem.slug, price: priceNum }),
+        body: JSON.stringify({ slug: priceItem.slug, price, ...(sale ? sale : {}) }),
       })
       const result = await res.json()
       if (!res.ok || !result.success) {
         throw new Error(result.message || `Erro ${res.status}: falha ao atualizar preço`)
       }
-      flash(`Preço de "${priceItem.name}" salvo com sucesso!`)
-      setPriceItem(null)
-      setPriceInput('')
+      flash(sale
+        ? `Preço de "${priceItem.name}" salvo: ${fmtBRL(sale.sale_price)} por ${sale.sale_size} ${SALE_UNIT_LABEL[sale.sale_unit]} (≈ ${fmtBRL(price)}/${priceItem.unit}).`
+        : `Preço de "${priceItem.name}" salvo com sucesso!`)
+      closePriceModal()
       await fetchItems()
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Erro ao salvar preço')
@@ -496,10 +563,26 @@ export default function GroceryPriceManager() {
 
                 <div className="mt-3">
                   {hasPrice ? (
-                    <p className="text-xl font-bold tabular-nums text-slate-900">
-                      {fmtBRL(avg as number)}
-                      <span className="ml-1 text-[11px] font-semibold text-slate-400">{UNIT_LABEL[item.unit]}</span>
-                    </p>
+                    <>
+                      {item.sale_price && item.sale_size && item.sale_unit ? (
+                        <>
+                          <p className="text-xl font-bold tabular-nums text-slate-900">
+                            {fmtBRL(item.sale_price)}
+                            <span className="ml-1 text-[11px] font-semibold text-slate-400">
+                              / {trimNumber(item.sale_size)} {SALE_UNIT_LABEL[item.sale_unit]}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] tabular-nums text-slate-500">
+                            ≈ {fmtBRL(avg as number)} {UNIT_LABEL[item.unit]}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xl font-bold tabular-nums text-slate-900">
+                          {fmtBRL(avg as number)}
+                          <span className="ml-1 text-[11px] font-semibold text-slate-400">{UNIT_LABEL[item.unit]}</span>
+                        </p>
+                      )}
+                    </>
                   ) : (
                     <p className="text-sm font-semibold text-amber-700">Sem preço definido</p>
                   )}
@@ -542,7 +625,7 @@ export default function GroceryPriceManager() {
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
                   <button
-                    onClick={() => { setPriceItem(item); setPriceInput(item.price_avg ? item.price_avg.toFixed(2).replace('.', ',') : '') }}
+                    onClick={() => openPriceModal(item)}
                     className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-[#00A884] hover:bg-emerald-50 hover:text-[#007A60]"
                   >
                     <DollarSign size={12} />
@@ -589,7 +672,7 @@ export default function GroceryPriceManager() {
                 <h3 className="text-base font-bold text-slate-950">Definir Preço Manual</h3>
                 <p className="mt-0.5 text-xs text-slate-500">{priceItem.name}</p>
               </div>
-              <button onClick={() => setPriceItem(null)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <button onClick={closePriceModal} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -597,7 +680,7 @@ export default function GroceryPriceManager() {
             <form onSubmit={handleSavePrice} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Preço de referência ({UNIT_LABEL[priceItem.unit]})
+                  {saleMode ? `Preço da embalagem (R$)` : `Preço de referência (${UNIT_LABEL[priceItem.unit]})`}
                 </label>
                 <div className="relative mt-1.5">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">R$</span>
@@ -612,13 +695,63 @@ export default function GroceryPriceManager() {
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  O valor vale para 1 {priceItem.unit} de {priceItem.name} e substitui a estimativa automática.
-                  Atualizações de referência não sobrescrevem preço manual.
+                  {saleMode
+                    ? 'O valor é o preço da embalagem; o sistema grava o equivalente normalizado e guarda o que você digitou.'
+                    : <>O valor vale para 1 {priceItem.unit} de {priceItem.name} e substitui a estimativa automática.
+                      Atualizações de referência não sobrescrevem preço manual.</>}
                 </p>
               </div>
 
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={saleMode}
+                    onChange={(e) => {
+                      setSaleMode(e.target.checked)
+                      if (e.target.checked && !saleUnit) setSaleUnit(saleOptionsFor(priceItem.unit)[0])
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-[#00A884] focus:ring-[#00A884]"
+                  />
+                  <span className="text-xs font-semibold text-slate-700">Informar como o item é vendido (embalagem)</span>
+                </label>
+
+                {saleMode && (
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">Tamanho da embalagem</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder={priceItem.unit === 'un' ? 'Ex: 1' : 'Ex: 300'}
+                        value={saleSize}
+                        onChange={(e) => setSaleSize(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white py-2.5 px-3 text-sm font-semibold text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">Unidade</label>
+                      <select
+                        value={saleUnit}
+                        onChange={(e) => setSaleUnit(e.target.value as GrocerySaleUnit)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white py-2.5 px-3 text-sm font-semibold text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
+                      >
+                        {saleOptionsFor(priceItem.unit).map((u) => (
+                          <option key={u} value={u}>{SALE_UNIT_LABEL[u]}</option>
+                        ))}
+                      </select>
+                    </div>
+                    {saleSize && (
+                      <p className="col-span-2 text-[11px] text-slate-500">
+                        Será gravado ≈ {fmtBRL(Number(priceInput.replace(',', '.')) / saleFactor(Number(saleSize.replace(',', '.')) || 1, saleUnit))}/{priceItem.unit}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-2">
-                <button type="button" onClick={() => setPriceItem(null)} disabled={savingPrice}
+                <button type="button" onClick={closePriceModal} disabled={savingPrice}
                   className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
                   Cancelar
                 </button>

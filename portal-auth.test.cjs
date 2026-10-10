@@ -460,3 +460,69 @@ test('criação de alimento exige sessão e repassa o payload', async () => {
   assert.deepEqual(sent[0], payload)
   assert.equal((await route.POST(new Request('http://localhost', { method: 'POST', body: '[]' }))).status, 422)
 })
+
+// ---- Preço por embalagem comercial -----------------------------------------
+
+function priceRoute(sent) {
+  return load('src/app/api/admin/grocery-prices/route.ts', groceryMocks({
+    '@/lib/gateway': { setGroceryPriceManual: async (slug, price, sale) => { sent.push({ slug, price, sale }); return { success: true } } },
+  }))
+}
+
+function priceRequest(body) {
+  return new Request('http://localhost/api/admin/grocery-prices', { method: 'PUT', body: JSON.stringify(body) })
+}
+
+// assert é o strict do Node, e deepStrictEqual compara protótipos: o objeto
+// sale nasce dentro do vm.runInNewContext do load(), com outro realm. Por
+// isso comparamos campo a campo em vez do objeto inteiro.
+test('preço por embalagem repassa preço, tamanho e unidade ao gateway', async () => {
+  const sent = []
+  const route = priceRoute(sent)
+  const response = await route.PUT(priceRequest({
+    slug: 'queijo-mussarela', price: 43.0, sale_price: 12.9, sale_size: 300, sale_unit: 'g',
+  }))
+  assert.equal(response.status, 200)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].slug, 'queijo-mussarela')
+  assert.equal(sent[0].price, 43.0)
+  assert.equal(sent[0].sale.sale_price, 12.9)
+  assert.equal(sent[0].sale.sale_size, 300)
+  assert.equal(sent[0].sale.sale_unit, 'g')
+})
+
+test('preço sem embalagem segue enviando só o valor normalizado', async () => {
+  const sent = []
+  const route = priceRoute(sent)
+  const response = await route.PUT(priceRequest({ slug: 'pao-frances', price: 8.5 }))
+  assert.equal(response.status, 200)
+  assert.deepEqual(sent[0], { slug: 'pao-frances', price: 8.5, sale: null })
+})
+
+test('embalagem incompleta ou malformada é barrada antes do gateway', async () => {
+  const sent = []
+  const route = priceRoute(sent)
+  const cases = [
+    { slug: 'queijo-mussarela', price: 43, sale_price: 12.9 },
+    { slug: 'queijo-mussarela', price: 43, sale_price: 12.9, sale_size: 300 },
+    { slug: 'queijo-mussarela', price: 43, sale_size: 300, sale_unit: 'g' },
+    { slug: 'queijo-mussarela', price: 43, sale_price: 12.9, sale_unit: 'g' },
+    { slug: 'queijo-mussarela', price: 43, sale_price: 12.9, sale_size: 300, sale_unit: 'stone' },
+    { slug: 'queijo-mussarela', price: 43, sale_price: 0, sale_size: 300, sale_unit: 'g' },
+    { slug: 'queijo-mussarela', price: 43, sale_price: 12.9, sale_size: -300, sale_unit: 'g' },
+  ]
+  for (const body of cases) {
+    const response = await route.PUT(priceRequest(body))
+    assert.equal(response.status, 400, `payload ${JSON.stringify(body)} deveria ser recusado`)
+  }
+  assert.equal(sent.length, 0)
+})
+
+test('dúzia, mililitro e unidade chegam intactos ao gateway', async () => {
+  const sent = []
+  const route = priceRoute(sent)
+  await route.PUT(priceRequest({ slug: 'ovo-caipira', price: 1, sale_price: 12, sale_size: 1, sale_unit: 'dz' }))
+  await route.PUT(priceRequest({ slug: 'leite', price: 5.5, sale_price: 5.5, sale_size: 1000, sale_unit: 'ml' }))
+  await route.PUT(priceRequest({ slug: 'pao-frances', price: 0.85, sale_price: 10.2, sale_size: 12, sale_unit: 'un' }))
+  assert.deepEqual(sent.map((s) => s.sale.sale_unit), ['dz', 'ml', 'un'])
+})

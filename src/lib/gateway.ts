@@ -563,6 +563,19 @@ export type GroceryUnit = 'kg' | 'L' | 'un'
  */
 export type GrocerySource = 'manual' | 'community' | 'estimated' | 'unavailable'
 
+/**
+ * Unidade de venda comercial, sempre da mesma dimensão da unidade canônica:
+ * kg aceita kg/g, L aceita L/ml, un aceita un/dz (dúzia).
+ */
+export type GrocerySaleUnit = 'kg' | 'g' | 'L' | 'ml' | 'un' | 'dz'
+
+/** Embalagem declarada pelo admin; os três campos andam juntos ou ausentes. */
+export interface GrocerySalePack {
+  sale_price: number
+  sale_size: number
+  sale_unit: GrocerySaleUnit
+}
+
 export interface GroceryIngredient {
   slug: string
   name: string
@@ -577,6 +590,12 @@ export interface GroceryIngredient {
   contributors: number
   contributions_total: number
   needs_manual: boolean
+  /** Preço/tamanho/unidade digitados pelo admin, quando o preço veio de embalagem. */
+  sale_price: number | null
+  sale_size: number | null
+  sale_unit: GrocerySaleUnit | null
+  /** Unidades de venda que a UI oferece para a unidade canônica do item. */
+  sale_unit_options: GrocerySaleUnit[]
 }
 
 export interface GroceryPricesResponse {
@@ -637,17 +656,22 @@ export async function listGroceryMissing(): Promise<GroceryMissingResponse> {
 }
 
 /**
- * Define um preço manual para o ingrediente, sempre na unidade do catálogo.
+ * Define um preço manual para o ingrediente.
+ *
+ * Aceita a embalagem comercial declarada pelo admin (ex.: R$ 12,90 por 300 g).
+ * Com embalagem, o backend normaliza o preço para a unidade canônica do
+ * item e guarda o que foi digitado, para o painel exibir os dois valores.
  */
 export async function setGroceryPriceManual(
   slug: string,
-  price: number
+  price: number,
+  sale?: GrocerySalePack | null
 ): Promise<{ success: boolean }> {
   return gatewayFetch<{ success: boolean }>(
     `/api/admin/grocery-prices/ingredient/${encodeURIComponent(slug)}`,
     {
       method: 'PUT',
-      body: JSON.stringify({ price }),
+      body: JSON.stringify(sale ? { price, ...sale } : { price }),
     }
   )
 }
