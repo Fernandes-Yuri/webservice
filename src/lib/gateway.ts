@@ -215,7 +215,7 @@ export async function replyFeedback(
   })
 }
 
-// ---- Feedback (app mobile / PWA) -----------------------------------
+// ---- Feedback (app Android) -----------------------------------
 
 export interface CreateFeedbackPayload {
   id: string

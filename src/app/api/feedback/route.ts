@@ -94,7 +94,7 @@ const ALLOWED_CATEGORIES = new Set([
 ])
 
 /**
- * POST /api/feedback — Cria novo feedback (chamado pelo app mobile / PWA)
+ * POST /api/feedback — Cria novo feedback (chamado pelo app Android)
  *
  * D-WS1/T-13: delega a criação ao gateway via POST /api/sync/feedback,
  * que replica na tabela 'feedbacks' do gateway. A tabela local em db.ts
