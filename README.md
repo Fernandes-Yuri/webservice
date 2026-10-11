@@ -5,11 +5,15 @@
 > `master` no GitHub. *(22/09/2026: migrou de "local e sob demanda" — antes o fundador
 > subia localmente só para consultar reclamações, sugestões e métricas.)*
 >
-> **D-WS1 (21/09/2026):** o portal **não acessa mais o RDS diretamente**.
-> Leituras e operações admin passam pelo **Gateway API** com um token de
-> serviço de escopo reduzido (`SERVICE_TOKEN`). A única excencia temporária
-> é o `POST /api/feedback` (gravação do app), que permanece direta até a
-> migration 014 do gateway (Frente 3) — ver `src/app/api/feedback/route.ts`.
+> **D-WS1 (21/09/2026):** o portal **não acessa o RDS diretamente**.
+> Leituras e operações admin vão pelo **Gateway API** com um token de
+> serviço de escopo reduzido (`SERVICE_TOKEN`); os envios do app
+> (`POST /api/feedback`) usam o token Firebase do titular e também chegam
+> ao gateway — ver `src/app/api/feedback/route.ts`.
+>
+> *(11/10/2026: a exceção temporária prevista até a migration 014 foi
+> removida; `src/lib/db.ts` não existe mais e nenhum código do portal fala
+> com a base diretamente.)*
 >
 > Decisão do fundador (20/09/2026): como ainda não há volume de
 > reclamações/sugestões, manter este serviço offline é o custo correto.
@@ -18,9 +22,10 @@
 
 - **Next.js 16** (App Router, `src/app/`, output `standalone` para Docker)
 - **Tailwind CSS** (estilização)
-- **Gateway API** via `src/lib/gateway.ts` (HTTP + `SERVICE_TOKEN`) — leituras
-  e operações admin; o PostgreSQL direto ficou só para a gravação do app
-  (`src/lib/db.ts`) até a migration 014
+- **Gateway API** via `src/lib/gateway.ts` (HTTP; `SERVICE_TOKEN` nas
+  leituras admin e token Firebase do titular nos envios do app) — todo
+  acesso a dados passa por aí; não há acesso direto ao PostgreSQL a partir
+  do portal
 - **Desafio visual nativo** no login, cadastro e recuperação + **TOTP 2FA por conta**: o TOTP
   mestre configurado no gateway autoriza cadastros e recuperação; cada operador ativa o 2FA da própria
   conta (QR) e o login passa a dois passos, com códigos de recuperação
