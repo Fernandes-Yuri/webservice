@@ -6,7 +6,7 @@ import { MessageSquareHeart, ShieldCheck, BarChart3, KeyRound, ShoppingBag, Aler
 import FeedbackManager from '@/components/FeedbackManager'
 import MetricsPanel from '@/components/MetricsPanel'
 import SecurityPanel from '@/components/SecurityPanel'
-import GroceryPriceManager from '@/components/GroceryPriceManager'
+import GroceryRetailManager from '@/components/GroceryRetailManager'
 import { BlockedIpsPanel } from '@/components/ModerationPanel'
 
 export default function DashboardPage() {
@@ -85,7 +85,7 @@ export default function DashboardPage() {
             }`}
           >
             <ShoppingBag size={18} />
-            <span>Preços Alimentos</span>
+            <span>Lista de compras</span>
             {typeof missingCount === 'number' && missingCount > 0 && (
               <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">
                 <AlertTriangle size={11} />
@@ -112,7 +112,7 @@ export default function DashboardPage() {
       ) : activeTab === 'metrics' ? (
         <MetricsPanel />
       ) : activeTab === 'grocery' ? (
-        <GroceryPriceManager />
+        <GroceryRetailManager />
       ) : (
         <div className="space-y-5"><BlockedIpsPanel /><SecurityPanel /></div>
       )}
