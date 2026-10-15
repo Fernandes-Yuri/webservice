@@ -41,7 +41,7 @@ export default function GroceryRetailManager() {
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
-  const [status, setStatus] = useState('all')
+  const [status, setStatus] = useState('active')
   const [cardEditor, setCardEditor] = useState<RetailCard | 'new' | null>(null)
   const [marketEditor, setMarketEditor] = useState<RetailMarket | 'new' | null>(null)
 
@@ -66,6 +66,16 @@ export default function GroceryRetailManager() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao salvar.'); return false }
     finally { setBusy(false) }
   }
+  async function changeAvailability(card: RetailCard) {
+    const { markets: _quotes, ...record } = card
+    void _quotes
+    if (await save({ kind: 'card', payload: { ...record, active: !card.active } })) {
+      setCardEditor(null)
+      setNotice(card.active
+        ? 'Produto retirado do catálogo atual. Para retirar de um pack já publicado, remova-o do rascunho e publique novamente ou retire a publicação inteira.'
+        : 'Produto reativado no catálogo. Você pode incluí-lo em novos packs.')
+    }
+  }
   const visibleCards = snapshot.cards.filter(card => card.name.toLowerCase().includes(search.toLowerCase()) &&
     (!category || card.category === category) && (status === 'all' || card.active === (status === 'active')))
   return <section className="space-y-5 text-slate-900">
@@ -87,7 +97,7 @@ export default function GroceryRetailManager() {
       <div className="flex flex-wrap gap-3">
         <label className="relative flex-1"><Search size={16} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Buscar produtos" className={inputClass + ' mt-0 pl-10'} value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar produto" /></label>
         <select aria-label="Categoria" className={inputClass + ' mt-0 w-auto'} value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas as categorias</option>{[...new Set(snapshot.cards.map(c => c.category))].map(c => <option key={c}>{c}</option>)}</select>
-        <select aria-label="Situação" className={inputClass + ' mt-0 w-auto'} value={status} onChange={e => setStatus(e.target.value)}><option value="all">Ativos e inativos</option><option value="active">Ativos no app</option><option value="inactive">Inativos</option></select>
+        <select aria-label="Situação" className={inputClass + ' mt-0 w-auto'} value={status} onChange={e => setStatus(e.target.value)}><option value="all">Ativos e inativos</option><option value="active">Disponíveis no catálogo</option><option value="inactive">Inativos</option></select>
         <button className={primaryClass} disabled={busy || loading} onClick={() => { setCardEditor('new'); setError('') }}><Plus size={16} />Novo produto</button>
       </div>
       {cardEditor && <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
@@ -103,9 +113,10 @@ export default function GroceryRetailManager() {
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visibleCards.map(card => {
         return <article key={card.id} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex gap-3"><Photo url={card.image_url} name={card.name} /><div className="min-w-0"><h3 className="font-bold">{card.name}</h3><p className="text-sm text-slate-500">{card.category}</p><p className="text-sm font-semibold">{card.package_display}</p></div></div>
-          <div className="flex flex-wrap gap-2 text-xs"><span className={`rounded-full px-2 py-1 ${card.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{card.active ? 'Ativo no app' : 'Inativo'}</span><span className="rounded-full bg-slate-100 px-2 py-1">{Number(card.kcal_per_package).toLocaleString('pt-BR')} kcal / embalagem</span></div>
+          <div className="flex flex-wrap gap-2 text-xs"><span className={`rounded-full px-2 py-1 ${card.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{card.active ? 'Disponível no catálogo' : 'Retirado do catálogo'}</span><span className="rounded-full bg-slate-100 px-2 py-1">{Number(card.kcal_per_package).toLocaleString('pt-BR')} kcal / embalagem</span></div>
           <p className="text-sm">Referência: <b>{money(card.price_avg)}</b></p>
           <button className={buttonClass + ' w-full'} disabled={busy} onClick={() => { setCardEditor(card); setError('') }}>Editar produto</button>
+          <button className={buttonClass + ' w-full ' + (card.active ? 'text-red-700' : 'text-emerald-800')} disabled={busy} onClick={() => void changeAvailability(card)}>{card.active ? 'Retirar do catálogo' : 'Reativar produto'}</button>
         </article>
       })}</div>
     </>}
@@ -151,7 +162,7 @@ function CardForm({ card, ingredients, busy, onSave }: { card?: RetailCard; ingr
     </fieldset>
     <fieldset disabled={busy} className="rounded-xl border border-slate-200 p-4"><legend className="px-1 text-sm font-bold">Informação nutricional da embalagem inteira</legend><p className="mb-3 text-xs text-slate-600">Informe o total da embalagem, conforme o rótulo ou fonte revisada. Se o rótulo informa por porção, multiplique pelo número de porções.</p><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{([['kcal_per_package', 'Calorias (kcal)'], ['carbs_g', 'Carboidratos (g)'], ['protein_g', 'Proteínas (g)'], ['fat_g', 'Gorduras (g)']] as const).map(([key, label]) => <Field key={key} label={label}><input required inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" className={inputClass} value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })} /></Field>)}</div></fieldset>
     <fieldset disabled={busy} className="space-y-2"><legend className="mb-2 text-sm font-bold">Revisão clínica</legend><p className="text-xs text-slate-600">Marque somente após revisão nutricional. Estas opções controlam a visibilidade nas vitrines filtradas por condição.</p>{([['isDiabetesSafe', 'Revisado para diabetes'], ['isHypertensionSafe', 'Revisado para hipertensão']] as const).map(([tag, label]) => <label key={tag} className="mr-5 inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={form.clinical_tags.includes(tag)} onChange={e => setForm({ ...form, clinical_tags: e.target.checked ? [...form.clinical_tags, tag] : form.clinical_tags.filter(t => t !== tag) })} />{label}</label>)}</fieldset>
-    <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.active} disabled={busy} onChange={e => setForm({ ...form, active: e.target.checked })} />Produto ativo no app</label>
+    <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.active} disabled={busy} onChange={e => setForm({ ...form, active: e.target.checked })} />Disponível no catálogo e para novos packs</label>
     <p className="text-xs text-slate-500">Para outra embalagem do mesmo alimento, crie um novo produto. O preço de referência é independente dos preços pesquisados por mercado.</p>
     <button disabled={busy} className={primaryClass} type="submit">{busy ? 'Salvando...' : 'Salvar produto'}</button>
   </form>
