@@ -581,6 +581,7 @@ export interface GroceryIngredient {
   name: string
   unit: GroceryUnit
   group: string
+  aliases?: string[]
   active: boolean
   price_avg: number | null
   price_min: number | null

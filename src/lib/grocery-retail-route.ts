@@ -17,7 +17,7 @@ export async function groceryRetailRoute(request: Request, action: 'list' | 'sav
       return NextResponse.json({ success: false, message: 'Corpo JSON inválido.' }, { status: 422 })
     }
     const record = body as Record<string, unknown>
-    if (action === 'save' && (!['card', 'market', 'quote', 'remove_quote'].includes(String(record.kind)) ||
+    if (action === 'save' && (!['card', 'card_with_ingredient', 'market', 'quote', 'remove_quote'].includes(String(record.kind)) ||
       !record.payload || typeof record.payload !== 'object' || Array.isArray(record.payload))) {
       return NextResponse.json({ success: false, message: 'Operação de catálogo inválida.' }, { status: 422 })
     }
