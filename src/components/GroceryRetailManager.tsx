@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useId, cloneElement, isValidElement, type 
 import Image from 'next/image'
 import { ExternalLink, Plus, RefreshCw, Search } from 'lucide-react'
 import GroceryPriceManager, { type IngredientCatalogView } from './GroceryPriceManager'
+import GroceryTransferPanel from './GroceryTransferPanel'
 import GroceryEditorialWorkspace, { ResearchForm, type Save } from './GroceryEditorialWorkspace'
 import { buildCatalog, packageLabel, productOffers, usableOffer, type CatalogEntry } from '@/lib/grocery-catalog'
 import type { EditionSnapshot } from '@/lib/grocery-editorial'
@@ -70,7 +71,7 @@ export default function GroceryRetailManager() {
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
     <div hidden={tab !== 'ingredients'}><GroceryEditorialWorkspace catalog={snapshot} onCatalog={() => setTab('ingredients')} onMarkets={() => setTab('markets')}
-      renderResearch={(edition, locked, saveQuote) => <GroceryPriceManager key={catalogRefresh} renderCatalog={view => <UnifiedCatalog view={view} catalog={snapshot} edition={edition} busy={busy || loading} quoteBusy={locked} saveProduct={save} saveQuote={saveQuote} />} />}
+      renderResearch={(edition, locked, saveQuote, acceptImported) => <GroceryPriceManager key={catalogRefresh} renderCatalog={view => <UnifiedCatalog view={view} catalog={snapshot} edition={edition} busy={busy || loading} quoteBusy={locked} saveProduct={save} saveQuote={saveQuote} onTransferred={async updated => { if (updated) acceptImported(updated); await reload() }} />} />}
     /></div>
     {tab === 'markets' && <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600">Somente supermercados cadastrados e ativos podem receber novas ofertas.</p><button disabled={busy || loading} className={primaryClass} onClick={() => setMarketEditor('new')}><Plus size={16} />Novo supermercado</button></div>
@@ -81,9 +82,9 @@ export default function GroceryRetailManager() {
 }
 
 type ProductSelection = { ingredientSlug: string | null; cardId: string | null; creating?: boolean }
-function UnifiedCatalog({ view, catalog, edition, busy, quoteBusy, saveProduct, saveQuote }: {
+function UnifiedCatalog({ view, catalog, edition, busy, quoteBusy, saveProduct, saveQuote, onTransferred }: {
   view: IngredientCatalogView; catalog: RetailSnapshot; edition: EditionSnapshot | null
-  busy: boolean; quoteBusy: boolean; saveProduct: (mutation: RetailMutation) => Promise<boolean>; saveQuote: Save
+  busy: boolean; quoteBusy: boolean; saveProduct: (mutation: RetailMutation) => Promise<boolean>; saveQuote: Save; onTransferred: (edition?: EditionSnapshot) => Promise<void>
 }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('active')
@@ -110,8 +111,9 @@ function UnifiedCatalog({ view, catalog, edition, busy, quoteBusy, saveProduct, 
       <label className="relative min-w-48 flex-1"><Search size={16} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Buscar ingrediente ou produto" placeholder="Buscar ingrediente ou produto" className={inputClass + ' mt-0 pl-10'} value={search} onChange={e => setSearch(e.target.value)} /></label>
       <select aria-label="Categoria" className={inputClass + ' mt-0 sm:w-auto'} value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas as categorias</option>{[...new Set(entries.map(e => e.category))].sort().map(c => <option key={c}>{c}</option>)}</select>
       <select aria-label="Situação do cadastro" className={inputClass + ' mt-0 sm:w-auto'} value={status} onChange={e => setStatus(e.target.value)}><option value="active">Ativos</option><option value="all">Todos</option><option value="incomplete">Completar cadastro</option><option value="inactive">Inativos</option></select>
-      <button className={buttonClass} disabled={view.loading} onClick={view.actions.import}>Importar lote</button><button className={buttonClass} disabled={view.loading || !view.items.length} onClick={view.actions.export}>Exportar base CSV</button><button className={buttonClass} disabled={view.loading} onClick={view.actions.create}>Novo ingrediente da base</button>
+      <button className={buttonClass} disabled={view.loading} onClick={view.actions.create}>Novo ingrediente da base</button>
     </div>
+    <GroceryTransferPanel catalog={catalog} edition={edition} disabled={busy || view.loading || (quoteBusy && !!edition)} onApplied={async updated => { setSelection(null); await onTransferred(updated) }} />
     {view.loading && <p role="status">Carregando ingredientes...</p>}
     {view.error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{view.error}<button className={buttonClass + ' ml-2'} onClick={view.actions.reload}>Tentar novamente</button></div>}
     {selection && <section ref={editorRef} tabIndex={-1} className="scroll-mt-6 space-y-5 rounded-2xl border border-emerald-200 bg-white p-5" aria-label="Edição do produto">

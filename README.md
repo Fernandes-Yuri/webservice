@@ -175,7 +175,7 @@ Cada mercado tem sua própria oferta para a mesma embalagem; atualizar uma ofert
 altera a imagem nem os valores nutricionais comuns ao produto. A referência geral permanece
 separada dos preços pesquisados. Produtos com mais de uma embalagem são editados no mesmo
 card do ingrediente. A descrição usa quantidade e unidade, inclusive em cadastros antigos
-que continham apenas um número. Importação e exportação da base continuam disponíveis.
+que continham apenas um número. A transferência CSV usa os novos modelos de catálogo e ofertas descritos abaixo.
 
 As ofertas são ordenadas por preço e os links são conferidos manualmente. **Retirar oferta
 desta semana** remove a cotação do rascunho, recalculando as pendências e a comparação
@@ -191,3 +191,40 @@ estado em que é vendido, por embalagem; não são preenchidos com valores presu
 Durante a homologação, o encerramento por dez minutos de inatividade fica suspenso.
 Para reativá-lo, defina `NEXT_PUBLIC_ADMIN_IDLE_LOGOUT=true` e gere um novo build.
 A duração normal da sessão e o logout manual continuam em vigor.
+
+### CSV de catálogo e ofertas
+
+O portal substituiu os CSVs antigos de preços e metadados. Há dois modelos atuais,
+com `versao_modelo=1`, UTF-8 com BOM na exportação, separador `;` e até 200 linhas por
+importação (1 MiB). O painel **Importar e exportar CSV** baixa cabeçalhos vazios,
+exporta os registros atuais e lista os identificadores de ingredientes, produtos e
+supermercados para preenchimento. As colunas de cada modelo são idênticas na importação
+e exportação. Para arquivos maiores, divida em lotes de até 200 linhas mantendo o cabeçalho.
+
+- Catálogo: uma linha por `produto_id` e embalagem. Inclui ingrediente vinculado opcional,
+  nome, categoria, imagem HTTPS, apresentação e conteúdo da embalagem (g/ml/un), valores
+  nutricionais da embalagem inteira, referência de preço e situação. Novos produtos exigem
+  os dados completos; a criação não atribui revisões clínicas. Revisões clínicas existentes
+  são preservadas e não são editadas pelo CSV. Ingredientes pendentes permanecem na base
+  e podem ser vinculados usando seu `ingrediente_slug`; não viram produtos presumidos.
+- Ofertas: uma linha por `semana_id`, `produto_id` e `mercado_id`, com URL de compra, preço,
+  data ISO com fuso, confirmação explícita (`sim`/`nao`), condições, quantidade mínima e clube.
+  Novas ofertas exigem produto e mercado ativos já cadastrados e permanecem no rascunho.
+  Datas de pesquisa não são renovadas automaticamente; estimativas não viram ofertas.
+
+Identificadores determinam inclusão ou atualização. Campos vazios preservam valores
+existentes e não apagam informações. O arquivo inteiro é validado no servidor antes de
+iniciar qualquer gravação. A prévia apresenta inclusões, alterações por campo e erros por
+linha. A confirmação usa um resumo da prévia e do estado atual; alteração de dados ou da
+revisão semanal exige revalidação. Um erro de linha bloqueia o início de todo o lote.
+
+A gravação usa as operações existentes do Gateway, linha a linha, sem uma transação de lote.
+Se uma operação falhar, a resposta lista as linhas com salvamento confirmado e a linha sem
+confirmação. Revalidar o mesmo arquivo identifica linhas já iguais e permite continuar.
+Isso preserva resultados parciais sem relatar o lote inteiro como concluído. Importação não
+exclui registros nem publica packs. Alterações de ofertas usam a revisão atualizada da semana.
+
+Os endpoints antigos `/api/admin/grocery-prices/import` e
+`/api/admin/grocery-ingredients/import` foram removidos do portal, assim como o exportador
+antigo e seus transportes. O endpoint autenticado atual é `POST /api/admin/grocery-transfer`,
+com ações `preview` e `apply`. As validações de preço, unidade e referência continuam no Gateway.

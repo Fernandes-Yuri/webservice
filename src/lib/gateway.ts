@@ -639,12 +639,6 @@ export interface GroceryIngredientMutation {
   }
 }
 
-export interface GroceryImportResult {
-  importados: number
-  erros: number
-  detalhes: Array<Record<string, unknown>>
-}
-
 /**
  * Lista o catálogo de ingredientes com preço resolvido (pendentes primeiro).
  */
@@ -677,19 +671,6 @@ export async function setGroceryPriceManual(
       method: 'PUT',
       body: JSON.stringify(sale ? { price, ...sale } : { price }),
     }
-  )
-}
-
-/**
- * Importa preços manuais em lote (CSV UTF-8 ou lista JSON), por slug ou nome.
- */
-export async function importIngredientPrices(
-  body: string,
-  contentType: string
-): Promise<GroceryImportResult> {
-  return gatewayFetch<GroceryImportResult>(
-    '/api/admin/grocery-prices/import-ingredients',
-    { method: 'POST', body, headers: { 'Content-Type': contentType } }
   )
 }
 
@@ -726,13 +707,6 @@ export async function deleteGroceryIngredient(
     { method: 'DELETE' }
   )
 }
-
-export async function importIngredientMetadata(body: string, contentType: string): Promise<GroceryImportResult> {
-  return gatewayFetch<GroceryImportResult>('/api/admin/grocery-ingredients/import', {
-    method: 'POST', body, headers: { 'Content-Type': contentType },
-  })
-}
-
 
 // Central editorial de embalagens e cotações: transporte somente no servidor.
 export async function groceryRetailGateway(action: 'list' | 'save' | 'compare', payload?: unknown): Promise<unknown> {

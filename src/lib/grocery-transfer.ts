@@ -1,0 +1,159 @@
+import type { RetailCard, RetailSnapshot } from './grocery-retail'
+import type { EditionQuote, EditionSnapshot } from './grocery-editorial'
+
+export type TransferKind = 'catalog' | 'offers'
+export const TRANSFER_LIMIT = 200
+export const TRANSFER_BYTES = 1024 * 1024
+export const CATALOG_COLUMNS = ['versao_modelo', 'produto_id', 'ingrediente_slug', 'nome', 'categoria', 'imagem_url', 'embalagem', 'conteudo_embalagem', 'unidade_embalagem', 'kcal_embalagem', 'carboidratos_g', 'proteinas_g', 'gorduras_g', 'preco_referencia', 'ativo']
+export const OFFER_COLUMNS = ['versao_modelo', 'semana_id', 'produto_id', 'mercado_id', 'url_compra', 'preco', 'pesquisado_em', 'confirmado', 'condicoes', 'quantidade_minima', 'exige_clube']
+export type TransferRow = { line: number; key: string; name: string; action: 'create' | 'update' | 'unchanged'; payload: Record<string, unknown>; before: Record<string, unknown> | null; changes: string[] }
+export type TransferPlan = { rows: TransferRow[]; errors: { line: number; message: string }[] }
+export const columnsFor = (kind: TransferKind) => kind === 'catalog' ? CATALOG_COLUMNS : OFFER_COLUMNS
+
+// Quoting protects delimiters/newlines; the reversible apostrophe protects spreadsheet formulas.
+function encodeCell(value: unknown): string {
+  let text = value == null ? '' : typeof value === 'number' ? String(value).replace('.', ',') : String(value)
+  if (/^[=+\-@\t\r']/.test(text)) text = "'" + text
+  return '"' + text.replace(/"/g, '""') + '"'
+}
+function decodeCell(value: string): string { return /^'[=+\-@\t\r']/.test(value) ? value.slice(1) : value }
+export function writeCsv(columns: string[], rows: Record<string, unknown>[]): string {
+  return '\uFEFF' + columns.join(';') + '\r\n' + rows.map(row => columns.map(col => encodeCell(row[col])).join(';')).join('\r\n') + (rows.length ? '\r\n' : '')
+}
+export function exportCatalog(cards: RetailCard[]): string {
+  return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: '1', produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name, categoria: c.category, imagem_url: c.image_url, embalagem: c.package_display, conteudo_embalagem: Number(c.package_net_value), unidade_embalagem: c.package_unit, kcal_embalagem: Number(c.kcal_per_package), carboidratos_g: Number(c.carbs_g), proteinas_g: Number(c.protein_g), gorduras_g: Number(c.fat_g), preco_referencia: Number(c.price_avg), ativo: c.active ? 'sim' : 'nao' })))
+}
+export function exportOffers(snapshot: EditionSnapshot): string {
+  return writeCsv(OFFER_COLUMNS, snapshot.quotes.map(q => ({ versao_modelo: '1', semana_id: snapshot.edition.id, produto_id: q.card_id, mercado_id: q.market_id, url_compra: q.product_store_url, preco: Number(q.price), pesquisado_em: q.researched_at, confirmado: q.confirmed ? 'sim' : 'nao', condicoes: q.conditions, quantidade_minima: q.minimum_quantity, exige_clube: q.membership_required ? 'sim' : 'nao' })))
+}
+
+/** Strict semicolon CSV, including escaped quotes, embedded newlines and Excel BOM. */
+function readCsv(content: string): { line: number; cells: string[] }[] {
+  const input = content.replace(/^\uFEFF/, '')
+  const rows: { line: number; cells: string[] }[] = []
+  let cells: string[] = [], cell = '', quoted = false, closed = false, line = 1, start = 1
+  for (let i = 0; i <= input.length; i++) {
+    const ch = input[i]
+    if (quoted) {
+      if (ch === '"') { if (input[i + 1] === '"') { cell += '"'; i++ } else { quoted = false; closed = true } }
+      else if (ch === undefined) throw new Error(`Linha ${start}: aspas não foram fechadas.`)
+      else { cell += ch; if (ch === '\n') line++ }
+      continue
+    }
+    if (ch === '"' && !cell && !closed) { quoted = true; continue }
+    if (ch === ';' || ch === '\n' || ch === '\r' || ch === undefined) {
+      cells.push(decodeCell(cell)); cell = ''; closed = false
+      if (ch !== ';') {
+        if (cells.some(c => c.trim())) rows.push({ line: start, cells })
+        cells = []
+        if (ch === '\r' && input[i + 1] === '\n') i++
+        line++; start = line
+      }
+    } else {
+      if (closed || ch === '"') throw new Error(`Linha ${start}: caractere fora das aspas. Use o modelo CSV separado por ponto e vírgula.`)
+      cell += ch
+    }
+  }
+  return rows
+}
+const numericFields = { conteudo_embalagem: 'package_net_value', kcal_embalagem: 'kcal_per_package', carboidratos_g: 'carbs_g', proteinas_g: 'protein_g', gorduras_g: 'fat_g', preco_referencia: 'price_avg' } as const
+const cardFields = { nome: 'name', categoria: 'category', imagem_url: 'image_url', embalagem: 'package_display', unidade_embalagem: 'package_unit', ingrediente_slug: 'linked_ingredient_slug', ativo: 'active', ...numericFields } as const
+function decimal(text: string, label: string, max: number, allowZero = false): number {
+  if (!/^\d+([.,]\d{1,2})?$/.test(text)) throw new Error(`${label}: informe um número com até duas casas, sem separador de milhar.`)
+  const number = Number(text.replace(',', '.'))
+  if (!Number.isFinite(number) || number > max || (allowZero ? number < 0 : number <= 0)) throw new Error(`${label}: valor fora do intervalo permitido.`)
+  return number
+}
+function boolean(text: string, label: string): boolean { if (text === 'sim') return true; if (text === 'nao') return false; throw new Error(`${label}: use sim ou nao.`) }
+function identifier(text: string, label: string) { if (!/^[A-Za-z0-9_-]{1,100}$/.test(text)) throw new Error(`${label}: use um identificador de até 100 letras, números, hífens ou sublinhados.`); return text }
+function url(text: string, label: string, https = false) {
+  try { const value = new URL(text); if (!(https ? value.protocol === 'https:' : ['http:', 'https:'].includes(value.protocol)) || value.username || value.password) throw new Error() }
+  catch { throw new Error(`${label}: informe uma URL ${https ? 'HTTPS' : 'HTTP/HTTPS'} válida.`) }
+}
+function textRequired(payload: Record<string, unknown>, key: string, label: string, max: number) {
+  if (typeof payload[key] !== 'string' || !String(payload[key]).trim() || String(payload[key]).length > max) throw new Error(`${label}: obrigatório, até ${max} caracteres.`)
+}
+function normalizeCard(card: RetailCard): Record<string, unknown> {
+  const { markets: _markets, ...payload } = card; void _markets
+  for (const key of Object.values(numericFields)) payload[key] = Number(payload[key])
+  return payload
+}
+function normalizeQuote(quote: EditionQuote): Record<string, unknown> {
+  return { card_id: quote.card_id, market_id: quote.market_id, price: Number(quote.price), product_store_url: quote.product_store_url, researched_at: new Date(quote.researched_at).toISOString(), confirmed: quote.confirmed, conditions: quote.conditions, minimum_quantity: quote.minimum_quantity, membership_required: quote.membership_required }
+}
+export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSnapshot, edition: EditionSnapshot | null, now = Date.now()): TransferPlan {
+  const plan: TransferPlan = { rows: [], errors: [] }
+  try {
+    if (new TextEncoder().encode(csv).length > TRANSFER_BYTES) throw new Error('O CSV deve ter no máximo 1 MiB.')
+    const parsed = readCsv(csv), columns = columnsFor(kind), header = parsed.shift()
+    if (!header || header.cells.length !== columns.length || new Set(header.cells).size !== columns.length || columns.some(c => !header.cells.includes(c))) throw new Error('Cabeçalho incompatível. Baixe o modelo atual de catálogo ou ofertas; formatos antigos não são aceitos.')
+    if (!parsed.length) throw new Error('O arquivo contém apenas o cabeçalho. Preencha ao menos uma linha.')
+    if (parsed.length > TRANSFER_LIMIT) throw new Error(`Importe até ${TRANSFER_LIMIT} linhas por lote.`)
+    if (kind === 'offers' && !edition) throw new Error('Selecione a semana para importar ofertas.')
+    const seen = new Set<string>()
+    for (const row of parsed) {
+      try {
+        if (row.cells.length !== header.cells.length) throw new Error('Quantidade de colunas diferente do cabeçalho.')
+        const values = Object.fromEntries(header.cells.map((key, index) => [key, row.cells[index].trim()]))
+        if (values.versao_modelo !== '1') throw new Error('versao_modelo deve ser 1.')
+        const id = identifier(values.produto_id, 'produto_id')
+        const key = kind === 'catalog' ? id : JSON.stringify([id, identifier(values.mercado_id, 'mercado_id')])
+        if (seen.has(key)) throw new Error('Identificador repetido no lote. Use uma linha por produto ou por produto e mercado.')
+        seen.add(key)
+        let before: Record<string, unknown> | null, payload: Record<string, unknown>
+        if (kind === 'catalog') {
+          const existing = catalog.cards.find(c => c.id === id)
+          before = existing ? normalizeCard(existing) : null
+          payload = before ? { ...before } : { id, linked_ingredient_slug: null, clinical_tags: [] }
+          for (const [column, field] of Object.entries(cardFields)) {
+            if (!values[column]) continue // Empty cells preserve existing values; new required fields are validated below.
+            if (column in numericFields) payload[field] = decimal(values[column], column, ['kcal_embalagem','carboidratos_g','proteinas_g','gorduras_g'].includes(column) ? 9999999999.99 : 99999999.99, !['conteudo_embalagem','preco_referencia'].includes(column))
+            else if (column === 'ativo') payload[field] = boolean(values[column], column)
+            else payload[field] = values[column]
+          }
+          for (const [field, label, max] of [['name','nome',200],['category','categoria',100],['image_url','imagem_url',4000],['package_display','embalagem',100],['package_unit','unidade_embalagem',2]] as const) textRequired(payload, field, label, max)
+          for (const [column, field] of Object.entries(numericFields)) if (payload[field] === undefined) throw new Error(`${column}: obrigatório para um produto novo.`)
+          if (typeof payload.active !== 'boolean') throw new Error('ativo: obrigatório para um produto novo (sim/nao).')
+          if (!['g','ml','un'].includes(String(payload.package_unit))) throw new Error('unidade_embalagem: use g, ml ou un.')
+          if (payload.package_unit === 'un' && !Number.isInteger(payload.package_net_value)) throw new Error('Conteúdo em unidades deve ser inteiro.')
+          url(String(payload.image_url), 'imagem_url', true)
+          if (payload.linked_ingredient_slug) {
+            const ingredient = catalog.ingredients.find(i => i.slug === payload.linked_ingredient_slug)
+            if (!ingredient) throw new Error('ingrediente_slug não cadastrado. Cadastre o ingrediente ou corrija seu identificador.')
+            if (ingredient.unit !== ({ g: 'kg', ml: 'L', un: 'un' }[String(payload.package_unit)])) throw new Error('Unidade da embalagem incompatível com o ingrediente vinculado.')
+          }
+        } else {
+          if (values.semana_id !== edition!.edition.id) throw new Error('semana_id não corresponde à semana selecionada.')
+          const product = catalog.cards.find(c => c.id === id)
+          const market = catalog.markets.find(m => m.id === values.mercado_id)
+          const existing = edition!.quotes.find(q => q.card_id === id && q.market_id === values.mercado_id)
+          before = existing ? normalizeQuote(existing) : null
+          payload = before ? { ...before } : { card_id: id, market_id: values.mercado_id, conditions: '', minimum_quantity: 1, membership_required: false }
+          if (!product || !market) throw new Error('Produto ou supermercado não cadastrado. Use os identificadores disponíveis no portal.')
+          if (values.preco) payload.price = decimal(values.preco, 'preco', 99999999.99)
+          if (values.url_compra) payload.product_store_url = values.url_compra
+          if (values.pesquisado_em) {
+            const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(values.pesquisado_em)
+            if (!parts || Number(parts[2]) < 1 || Number(parts[2]) > 12 || Number(parts[3]) < 1 || Number(parts[3]) > new Date(Date.UTC(Number(parts[1]), Number(parts[2]), 0)).getUTCDate() || Number(parts[4]) > 23 || Number(parts[5]) > 59 || Number(parts[6]) > 59 || !Number.isFinite(Date.parse(values.pesquisado_em))) throw new Error('pesquisado_em: use uma data válida em ISO com fuso, por exemplo 2026-10-16T12:00:00-03:00.')
+            payload.researched_at = new Date(values.pesquisado_em).toISOString()
+          }
+          if (values.confirmado) payload.confirmed = boolean(values.confirmado, 'confirmado')
+          if (values.condicoes) payload.conditions = values.condicoes
+          if (values.quantidade_minima) { payload.minimum_quantity = decimal(values.quantidade_minima, 'quantidade_minima', 999); if (!Number.isInteger(payload.minimum_quantity)) throw new Error('quantidade_minima deve ser inteira.') }
+          if (values.exige_clube) payload.membership_required = boolean(values.exige_clube, 'exige_clube')
+          if (payload.price === undefined || !payload.researched_at || typeof payload.confirmed !== 'boolean') throw new Error('preco, pesquisado_em e confirmado são obrigatórios para uma oferta nova.')
+          if (Date.parse(String(payload.researched_at)) > now) throw new Error('A data da pesquisa não pode estar no futuro.')
+          // Existing drafts without links can be exported/reimported unchanged, never auto-confirmed.
+          if (payload.product_store_url) url(String(payload.product_store_url), 'url_compra')
+          else if (!before || payload.confirmed) throw new Error('url_compra é obrigatória para uma oferta nova ou confirmada.')
+          if (String(payload.conditions).length > 2000) throw new Error('condicoes: máximo de 2000 caracteres.')
+        }
+        const changes = Object.keys(payload).filter(field => JSON.stringify(payload[field]) !== JSON.stringify(before?.[field]))
+        const action = before ? (changes.length ? 'update' : 'unchanged') : 'create'
+        if (kind === 'offers' && action !== 'unchanged' && (!catalog.cards.find(c => c.id === id)?.active || !catalog.markets.find(m => m.id === values.mercado_id)?.active)) throw new Error('Produto e supermercado devem estar ativos para criar ou alterar ofertas.')
+        plan.rows.push({ line: row.line, key, name: kind === 'catalog' ? String(payload.name) : `${catalog.cards.find(c => c.id === id)!.name} • ${catalog.markets.find(m => m.id === values.mercado_id)!.name}`, action, payload, before, changes })
+      } catch (e) { plan.errors.push({ line: row.line, message: e instanceof Error ? e.message : 'Linha inválida.' }) }
+    }
+  } catch (e) { plan.errors.push({ line: 1, message: e instanceof Error ? e.message : 'CSV inválido.' }) }
+  return plan
+}

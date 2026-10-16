@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   DollarSign,
-  Download,
   Edit2,
   Plus,
   Power,
@@ -13,7 +12,6 @@ import {
   Search,
   ShoppingBag,
   Trash2,
-  Upload,
   Users,
   X
 } from 'lucide-react'
@@ -26,7 +24,6 @@ import type {
   GroceryUnit
 } from '@/lib/gateway'
 
-import { exportGroceryCsv } from '@/lib/grocery-csv'
 
 /** Formata em Real no padrão pt-BR (vírgula decimal), ex.: R$ 7,50. */
 const fmtBRL = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`
@@ -79,8 +76,6 @@ export type IngredientCatalogActions = {
   edit: (item: GroceryIngredient) => void
   price: (item: GroceryIngredient) => void
   create: () => void
-  import: () => void
-  export: () => void
   reload: () => void
 }
 export type IngredientCatalogView = {
@@ -90,7 +85,6 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
   renderMarketEditor?: (item: GroceryIngredient) => ReactNode
   renderCatalog?: (view: IngredientCatalogView) => ReactNode
 }) {
-  const [importMode, setImportMode] = useState<'prices' | 'metadata'>('prices')
   const [items, setItems] = useState<GroceryIngredient[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -119,13 +113,6 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
   const [deleteItem, setDeleteItem] = useState<GroceryIngredient | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-
-  // Importação em lote
-  const [importOpen, setImportOpen] = useState(false)
-  const [importText, setImportText] = useState('')
-  const [importing, setImporting] = useState(false)
-  const [importResult, setImportResult] = useState<string | null>(null)
-  const [importError, setImportError] = useState<string | null>(null)
 
   const fetchItems = async () => {
     setLoading(true)
@@ -363,43 +350,6 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
     }
   }
 
-  const handleImport = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const content = importText.trim()
-    if (!content) {
-      setImportError('Cole as linhas ou escolha um arquivo CSV.')
-      return
-    }
-    setImporting(true)
-    setImportError(null)
-    setImportResult(null)
-    try {
-      const contentType = content.startsWith('[') ? 'application/json' : 'text/csv'
-      const res = await fetch(importMode === 'metadata' ? '/api/admin/grocery-ingredients/import' : '/api/admin/grocery-prices/import', {
-        method: 'POST',
-        headers: { 'Content-Type': contentType, ...authHeaders() },
-        body: content,
-      })
-      const result = await res.json()
-      if (!res.ok || !result.success) {
-        throw new Error(result.message || 'Falha ao importar.')
-      }
-      const problemas: string[] = Array.isArray(result.detalhes)
-        ? result.detalhes.slice(0, 5).map((d: Record<string, unknown>) => String(d.erro || d.food_name || 'linha inválida'))
-        : []
-      setImportResult(
-        `${result.importados} item(ns) importado(s), ${result.erros} recusado(s).` +
-          (problemas.length ? ` Motivos: ${problemas.join(' | ')}` : '')
-      )
-      setImportText('')
-      await fetchItems()
-    } catch (err: unknown) {
-      setImportError(err instanceof Error ? err.message : 'Erro ao importar')
-    } finally {
-      setImporting(false)
-    }
-  }
-
   const stats = useMemo(() => {
     const active = items.filter((i) => i.active)
     const missing = active.filter((i) => i.needs_manual).length
@@ -456,10 +406,6 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
 
       {renderCatalog ? renderCatalog({ items, loading, error, actions: {
         edit: openEdit, price: openPriceModal, create: openCreate,
-        import: () => { setImportOpen(true); setImportResult(null); setImportError(null) }, export: () => {
-          const url = URL.createObjectURL(new Blob([exportGroceryCsv(items)], { type: 'text/csv;charset=utf-8' }))
-          const link = document.createElement('a'); link.href = url; link.download = 'ingredientes.csv'; link.click(); URL.revokeObjectURL(url)
-        },
         reload: () => { void fetchItems() },
       } }) : <>
       {/* Cards de métricas */}
@@ -536,23 +482,6 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
             className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 disabled:opacity-50"
           >
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          </button>
-          <button disabled={loading || !items.length} onClick={() => {
-            const url = URL.createObjectURL(new Blob([exportGroceryCsv(items)], { type: 'text/csv;charset=utf-8' }))
-            const link = document.createElement('a')
-            link.href = url
-            link.download = 'ingredientes.csv'
-            link.click()
-            URL.revokeObjectURL(url)
-          }} className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">
-            <Download size={14} /> Exportar CSV
-          </button>
-          <button
-            onClick={() => { setImportOpen(true); setImportResult(null); setImportError(null) }}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-          >
-            <Upload size={14} />
-            Importar lote
           </button>
           <button
             onClick={openCreate}
@@ -1013,76 +942,6 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
         </div>
       )}
 
-      {/* Modal de importação em lote */}
-      {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-950">Importar em lote</h3>
-                <p className="mt-0.5 text-xs text-slate-500">Escolha preços ou metadados do catálogo</p>
-              </div>
-              <button onClick={() => setImportOpen(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleImport} className="mt-4 space-y-4">
-              <label className="block text-xs font-semibold text-slate-700">Tipo de importação
-                <select value={importMode} onChange={e => { setImportMode(e.target.value as 'prices' | 'metadata'); setImportResult(null); setImportError(null) }}
-                  className="ml-2 rounded-lg border border-slate-200 p-2">
-                  <option value="prices">Preços</option><option value="metadata">Metadados</option>
-                </select>
-              </label>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
-                <p>CSV UTF-8 com vírgula ou ponto e vírgula, ou lista JSON. Até 5000 linhas e 1 MiB.</p>
-                <p className="mt-1">Preços: slug,price ou food_name,price. Embalagem: sale_price,sale_size,sale_unit (os três juntos).</p>
-                <p className="mt-1">Metadados: slug obrigatório; name,unit,active,minimum,step,grams_per_unit,group opcionais. aliases e food_ids aceitam listas JSON.</p>
-                <p className="mt-1">O CSV exportado pode ser reimportado em Metadados; colunas de preço são ignoradas. Campos vazios são preservados. Uma linha inválida cancela todo o lote de metadados.</p>
-                <p className="mt-1">Para importar preços, prepare um arquivo com as colunas de preços acima e use price para o preço canônico. A exportação mantém price_avg como referência e não transforma estimativas em preços manuais.</p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Cole as linhas ou escolha um arquivo CSV</label>
-                <textarea
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                  rows={8}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-xs text-slate-900 focus:border-[#00A884] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
-                  placeholder={importMode === 'metadata' ? 'slug;minimum;step\npao-frances;150;50' : 'slug,price\npao-frances,8.50\nfeijao-carioca,9.90'}
-                />
-                <input
-                  type="file"
-                  accept=".csv,.json,text/csv,application/json"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0]
-                    if (file) setImportText(await file.text())
-                  }}
-                  className="mt-2 block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
-                />
-              </div>
-
-              {importResult && (
-                <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">{importResult}</p>
-              )}
-              {importError && (
-                <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">{importError}</p>
-              )}
-
-              <div className="flex justify-end gap-2 border-t border-slate-100 pt-2">
-                <button type="button" onClick={() => setImportOpen(false)} disabled={importing}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
-                  Fechar
-                </button>
-                <button type="submit" disabled={importing || !importText.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00A884] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#008f70] disabled:opacity-50">
-                  {importing ? (<><RefreshCw size={14} className="animate-spin" /> Importando...</>) : 'Importar'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

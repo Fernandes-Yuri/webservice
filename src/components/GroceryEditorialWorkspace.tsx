@@ -35,7 +35,7 @@ export type Save = (operation: EditionOperation, payload: Record<string, unknown
 
 export default function GroceryEditorialWorkspace({ catalog, onCatalog, onMarkets, renderResearch }: {
   catalog: RetailSnapshot; onCatalog: () => void; onMarkets: () => void
-  renderResearch?: (snapshot: EditionSnapshot | null, busy: boolean, save: Save) => ReactNode
+  renderResearch?: (snapshot: EditionSnapshot | null, busy: boolean, save: Save, acceptImported: (snapshot: EditionSnapshot) => void) => ReactNode
 }) {
   const [editions, setEditions] = useState<GroceryEdition[]>([])
   const [active, setActive] = useState<EditionSnapshot | null>(null)
@@ -123,12 +123,12 @@ export default function GroceryEditorialWorkspace({ catalog, onCatalog, onMarket
       {active && <><button disabled={busy} className={button} onClick={() => void open(active.edition.id)}><RefreshCw size={16} />Atualizar edição</button><button disabled={locked} className={button} onClick={() => setCreate({ source: active.edition })}><Copy size={16} />Duplicar para outra semana</button><button disabled={locked} className={button} onClick={() => setEditMetadata(!editMetadata)}>Editar dados da edição</button></>}
     </div>
     {!active && !loading && !create && <div className={box}><p className="text-sm text-slate-600">Crie uma edição ou abra uma já existente. Você pode voltar depois e continuar do ponto salvo.</p><div className="flex flex-wrap gap-2"><button className={button} onClick={onCatalog}>Cadastrar produtos e embalagens</button><button className={button} onClick={onMarkets}>Cadastrar supermercados</button></div></div>}
-    {!active && renderResearch?.(null, true, save)}
+    {!active && renderResearch?.(null, true, save, accept)}
     {active && <>
       <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-bold text-emerald-950">{active.edition.title}</h4><span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-emerald-800">Rascunho • revisão {active.edition.revision}</span></div><p className="mt-1 text-sm text-emerald-900">{formatDate(active.edition.starts_on)} a {formatDate(active.edition.ends_on)} • {active.edition.region}</p>{active.edition.notes && <p className="mt-2 whitespace-pre-wrap text-sm">{active.edition.notes}</p>}</div>
       {editMetadata && <EditionForm key={`${active.edition.id}:${generation}`} edition={active.edition} busy={locked} onCancel={() => setEditMetadata(false)} onSave={async payload => { if (await save('metadata', payload)) setEditMetadata(false) }} />}
       <nav aria-label="Etapas da edição" className="flex flex-wrap gap-2">{([['research', '1. Pesquisar'], ['packs', '2. Montar packs'], ['review', '3. Revisar e visualizar']] as const).map(([id, label]) => <button key={id} className={`${button} ${step === id ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : ''}`} onClick={() => setStep(id)} aria-pressed={step === id}>{label}</button>)}</nav>
-      {step === 'research' && (renderResearch ? renderResearch(active, locked, save) : <ResearchBoard key={`${active.edition.id}:${generation}`} snapshot={active} catalog={catalog} busy={locked} save={save} onCatalog={onCatalog} onMarkets={onMarkets} />)}
+      {step === 'research' && (renderResearch ? renderResearch(active, locked, save, accept) : <ResearchBoard key={`${active.edition.id}:${generation}`} snapshot={active} catalog={catalog} busy={locked} save={save} onCatalog={onCatalog} onMarkets={onMarkets} />)}
       {step === 'packs' && <div className="space-y-4"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600">Cada pack reúne produtos e quantidades de um único supermercado. Você decide a composição.</p><button className={primary} disabled={locked || !catalog.markets.length} onClick={() => setPackEditor('new')}><Plus size={16} />Novo pack</button></div>
         {packEditor && <PackForm key={`${active.edition.id}:${generation}:${packEditor === 'new' ? 'new' : packEditor.id}`} pack={packEditor === 'new' ? undefined : packEditor} catalog={catalog} snapshot={active} busy={locked} onCancel={() => setPackEditor(null)} onSave={async payload => { if (await save('pack', payload)) setPackEditor(null) }} />}
         {!active.packs.length && <p className={box + ' text-sm text-slate-500'}>Nenhum pack montado. Comece por uma cesta completa da seleção ou uma categoria.</p>}
