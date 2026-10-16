@@ -20,8 +20,7 @@ export function buildCatalog(ingredients: GroceryIngredient[], cards: RetailCard
   return [
     ...ingredients.map(ingredient => {
       const products = grouped.get(ingredient.slug) || []
-      const product = products.find(c => c.active) || products[0]
-      return { key: 'ingredient:' + ingredient.slug, name: product?.name || ingredient.name,
+      return { key: 'ingredient:' + ingredient.slug, name: ingredient.name,
         category: ingredient.group || 'Sem categoria', active: ingredient.active,
         ingredient, cards: products }
     }),

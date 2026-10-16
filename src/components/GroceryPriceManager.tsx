@@ -74,7 +74,6 @@ const EMPTY_FORM = {
 
 export type IngredientCatalogActions = {
   edit: (item: GroceryIngredient, displayName?: string) => void
-  price: (item: GroceryIngredient) => void
   create: () => void
   remove: (item: GroceryIngredient, restriction?: string) => void
   reload: () => void
@@ -419,7 +418,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
       )}
 
       {renderCatalog ? renderCatalog({ items, loading, error, actions: {
-        edit: openEdit, price: openPriceModal, create: openCreate, remove: openDelete,
+        edit: openEdit, create: openCreate, remove: openDelete,
         reload: () => { void fetchItems() },
       } }) : <>
       {/* Cards de métricas */}
