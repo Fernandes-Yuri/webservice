@@ -719,3 +719,58 @@ test('ofertas por embalagem são comparáveis por kg, litro e unidade', () => {
   }
   assert.equal(ingredientUnitPrice('inválido', { package_net_value: 500, package_unit: 'g' }), null)
 })
+
+test('catálogo reúne a base e os produtos sem duplicar vínculos nem inferir por nome', () => {
+  const { buildCatalog } = load('src/lib/grocery-catalog.ts', {})
+  const ingredients = [{ slug: 'arroz', name: 'Arroz', group: 'Grãos', active: true }, { slug: 'feijao', name: 'Feijão', group: '', active: true }]
+  const cards = [
+    { id: 'arroz1', name: 'Arroz 1 kg', linked_ingredient_slug: 'arroz', active: true },
+    { id: 'arroz5', name: 'Arroz 5 kg', linked_ingredient_slug: 'arroz', active: true },
+    { id: 'feijao-sem-vinculo', name: 'Feijão', linked_ingredient_slug: null, active: true },
+    { id: 'vinculo-antigo', name: 'Produto legado', linked_ingredient_slug: 'ausente', active: false },
+  ]
+  const result = buildCatalog(ingredients, cards)
+  assert.equal(result.length, 4)
+  assert.equal(result[0].cards.length, 2)
+  assert.equal(result[1].cards.length, 0)
+  assert.equal(result[1].category, 'Sem categoria')
+  assert.equal(result[2].ingredient, null)
+  assert.equal(result[3].cards[0].id, 'vinculo-antigo')
+  assert.equal(new Set(result.map(e => e.key)).size, result.length)
+  assert.equal(result.flatMap(e => e.cards).length, cards.length)
+})
+
+test('embalagens têm quantidade e unidade explícitas inclusive para cadastros antigos', () => {
+  const { packageLabel } = load('src/lib/grocery-catalog.ts', {})
+  assert.equal(packageLabel({ package_net_value: '1000', package_unit: 'g' }), '1 kg')
+  assert.equal(packageLabel({ package_net_value: '5000', package_unit: 'g' }), '5 kg')
+  assert.equal(packageLabel({ package_net_value: 500, package_unit: 'g' }), '500 g')
+  assert.equal(packageLabel({ package_net_value: 1500, package_unit: 'ml' }), '1,5 L')
+  assert.equal(packageLabel({ package_net_value: 1, package_unit: 'un' }), '1 unidade')
+  assert.equal(packageLabel({ package_net_value: 12, package_unit: 'un' }), '12 unidades')
+  assert.equal(packageLabel({ package_net_value: 0, package_unit: 'g' }), 'Definir embalagem')
+})
+
+test('ofertas conservam preço e URL por mercado sem substituir embalagem semanal por maior', () => {
+  const { productOffers, usableOffer } = load('src/lib/grocery-catalog.ts', {})
+  const markets = [{ id: 'a', name: 'Mercado A', active: true }, { id: 'b', name: 'Mercado B', active: true }, { id: 'c', name: 'Inativo', active: false }]
+  const quotes = [
+    { card_id: 'arroz1', market_id: 'a', price: '4.79', product_store_url: 'https://a.test/arroz1', confirmed: true },
+    { card_id: 'arroz1', market_id: 'b', price: '4.29', product_store_url: 'https://b.test/arroz1', confirmed: true },
+    { card_id: 'arroz5', market_id: 'a', price: '1', product_store_url: 'https://a.test/arroz5', confirmed: true },
+    { card_id: 'arroz1', market_id: 'c', price: '1', product_store_url: 'https://c.test/arroz1', confirmed: true },
+    { card_id: 'arroz1', market_id: 'desconhecido', price: '1', confirmed: true },
+  ]
+  const result = productOffers('arroz1', quotes, markets)
+  assert.equal(result.length, 2)
+  assert.equal(result[0].market.id, 'b')
+  assert.equal(result[0].price, '4.29')
+  assert.equal(result[0].product_store_url, 'https://b.test/arroz1')
+  assert.equal(usableOffer(result[0]), true)
+  assert.equal(usableOffer({ ...result[0], confirmed: false }), false)
+  assert.equal(usableOffer({ ...result[0], product_store_url: null }), false)
+  assert.equal(usableOffer({ ...result[0], price: 0 }), false)
+  const afterWithdrawal = productOffers('arroz1', quotes.filter(q => q.market_id !== 'b'), markets)
+  assert.equal(afterWithdrawal[0].market.id, 'a')
+  assert.equal(afterWithdrawal[0].price, '4.79')
+})

@@ -160,15 +160,33 @@ Antes de publicar, configure `PORTAL_TRUSTED_IP_HEADER` com o header sobrescrito
 
 Publique primeiro os contratos e migrações correspondentes do gateway. A exclusão pode retornar `202` com `storageCleanupPending=true`: os registros foram excluídos, mas o expurgo de arquivos ainda será repetido pelo gateway. Bloqueios aceitam prazo de 1 a 43.200 minutos; bloqueios permanentes não são aceitos por esse contrato.
 
-### Pesquisa integrada nos ingredientes
+### Catálogo único e ofertas da semana
 
-A lista de compras abre em **Ingredientes e preços de referência**. Selecione ou crie
-uma edição e use **Editar preços por supermercado** no card do ingrediente. As ofertas
-são registradas por embalagem, mercado ativo cadastrado e edição; alimentam os packs e
-sua comparação já existente. O preço geral de referência permanece identificado e separado
-das ofertas. **Embalagens e produtos vinculados** permite reaproveitar produtos existentes
-ou criar uma embalagem com o ingrediente já selecionado. Produtos antigos sem vínculo
-continuam acessíveis nessa ferramenta para associação manual, sem associação por nome.
+A lista de compras reúne a base de ingredientes e os produtos em uma única grade de
+cards com imagem, categoria, embalagem e referência. O agrupamento usa somente o vínculo
+explícito do produto com o ingrediente. Produtos sem vínculo e vínculos antigos sem
+correspondência permanecem visíveis, sem perda de dados nem associação automática por nome.
+Itens da base sem produto aparecem como cadastro pendente. Na edição é possível vincular
+um produto já cadastrado ou completar imagem, embalagem e informações nutricionais reais.
+
+Selecione ou crie uma **Semana de trabalho**, abra **Editar produto e ofertas**, escolha
+um supermercado ativo cadastrado e registre URL de compra, preço, data e condições.
+Cada mercado tem sua própria oferta para a mesma embalagem; atualizar uma oferta não
+altera a imagem nem os valores nutricionais comuns ao produto. A referência geral permanece
+separada dos preços pesquisados. Produtos com mais de uma embalagem são editados no mesmo
+card do ingrediente. A descrição usa quantidade e unidade, inclusive em cadastros antigos
+que continham apenas um número. Importação e exportação da base continuam disponíveis.
+
+As ofertas são ordenadas por preço e os links são conferidos manualmente. **Retirar oferta
+desta semana** remove a cotação do rascunho, recalculando as pendências e a comparação
+existentes. Não há detecção automática de estoque, troca silenciosa de mercado ou alteração
+de publicação existente. Gere uma nova prévia e publique novamente para atualizar o app.
+
+Novas edições têm até sete dias no formulário. A composição dos packs mantém os mesmos
+produtos, embalagens e quantidades em todos os mercados: uma embalagem de 5 kg não substitui
+a de 1 kg por ter menor preço proporcional. A escolha editorial considera a necessidade
+semanal e o número de pessoas. Dados nutricionais são informados para o alimento cru ou no
+estado em que é vendido, por embalagem; não são preenchidos com valores presumidos.
 
 Durante a homologação, o encerramento por dez minutos de inatividade fica suspenso.
 Para reativá-lo, defina `NEXT_PUBLIC_ADMIN_IDLE_LOGOUT=true` e gere um novo build.
