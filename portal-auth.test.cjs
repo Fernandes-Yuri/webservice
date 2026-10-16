@@ -886,3 +886,87 @@ test('CSV limita linhas, tamanho e tipos antes de executar operações', async (
   }
   assert.equal(f.writes.length,0)
 })
+
+function collectorFixture(catalogOverride) {
+  const f=transferFixture(),lib=transferLib()
+  const collector=load('src/lib/grocery-collector.ts',{'./grocery-transfer':lib})
+  const catalog=catalogOverride||f.catalog
+  const storage=new Map()
+  const context={window:{},location:{href:'https://example.test/arroz',origin:'https://example.test'},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},URL,TextEncoder,Date,console:{info:()=>{}}}
+  const script=collector.collectorScript(catalog,f.edition)
+  const browser=vm.createContext(context)
+  vm.runInContext(script,browser)
+  return {...f,catalog,lib,collector,browser,script,get api(){return browser.window.BragaColeta}}
+}
+
+test('kit de coleta fornece IDs reais, embalagens, mercados ativos e links conhecidos sem sessão',()=>{
+  const f=collectorFixture()
+  const kit=f.collector.collectorKit(f.catalog,f.edition)
+  assert.equal(kit.semana_id,'week1')
+  assert.equal(kit.produtos[0].produto_id,'rice1')
+  assert.equal(kit.produtos[0].conteudo_embalagem,1000)
+  assert.equal(kit.links_conhecidos[0].url_compra,f.quote.product_store_url)
+  assert.ok(!f.script.includes('braga_admin_token'))
+  assert.ok(!f.script.includes('fetch('))
+})
+
+test('gerador produz CSV importável com URL relativa, preço observado e data sem confirmar automaticamente',()=>{
+  const f=collectorFixture()
+  f.api.mercado('market1')
+  const row=f.api.registrar({produto_id:'rice1',url_compra:'/produto?sku=arroz#foto',preco:'R$\u00a04,29',conteudo_embalagem:1000,unidade_embalagem:'g',confirmado:'sim',condicoes:'Oferta; "clube"\nSomente loja',exige_clube:true,quantidade_minima:2})
+  assert.equal(row.preco,4.29)
+  assert.equal(row.url_compra,'https://example.test/produto?sku=arroz')
+  assert.equal(row.confirmado,'nao')
+  const files=f.api.arquivos()
+  assert.equal(files.length,1)
+  const plan=f.lib.planTransfer('offers',files[0].conteudo,f.catalog,f.edition)
+  assert.equal(plan.errors.length,0,JSON.stringify(plan.errors))
+  assert.equal(plan.rows[0].payload.confirmed,false)
+  assert.equal(plan.rows[0].payload.minimum_quantity,2)
+  assert.equal(plan.rows[0].payload.membership_required,true)
+})
+
+test('gerador separa imagem da compra e preserva nutrição no CSV de atualização',()=>{
+  const f=collectorFixture()
+  f.api.imagem('rice1','https://images.test/foto.jpg')
+  const files=f.api.arquivos()
+  assert.equal(files.length,1)
+  const plan=f.lib.planTransfer('catalog',files[0].conteudo,f.catalog,null)
+  assert.equal(plan.errors.length,0)
+  assert.equal(plan.rows[0].payload.image_url,'https://images.test/foto.jpg')
+  assert.equal(plan.rows[0].payload.kcal_per_package,3580)
+  assert.equal(plan.rows[0].payload.price_avg,4.29)
+})
+
+test('gerador rejeita outro tamanho, mercado desconhecido, URL vazia e preço ambíguo',()=>{
+  const f=collectorFixture()
+  f.api.mercado('market1')
+  const row={produto_id:'rice1',url_compra:'https://a.test/arroz',preco:4.29,conteudo_embalagem:1000,unidade_embalagem:'g'}
+  for(const patch of [{conteudo_embalagem:5000},{unidade_embalagem:'kg'},{mercado_id:'outro'},{produto_id:'desconhecido'},{url_compra:''},{url_compra:'javascript:alert(1)'},{preco:'4,29 por kg'},{preco:'1.234,56'},{quantidade_minima:0},{exige_clube:'sim'}]) assert.throws(()=>f.api.registrar({...row,...patch}))
+  assert.equal(f.api.resumo().ofertas,0)
+})
+
+test('gerador recupera a coleta após reinjeção e atualiza a mesma oferta sem duplicar',()=>{
+  const f=collectorFixture()
+  const row={produto_id:'rice1',mercado_id:'market1',url_compra:'https://a.test/arroz',preco:4.29,conteudo_embalagem:1000,unidade_embalagem:'g'}
+  f.api.registrar(row)
+  vm.runInContext(f.script,f.browser)
+  assert.equal(f.api.resumo().ofertas,1)
+  f.api.registrar({...row,preco:4.79})
+  assert.equal(f.api.resumo().ofertas,1)
+  const plan=f.lib.planTransfer('offers',f.api.arquivos()[0].conteudo,f.catalog,f.edition)
+  assert.equal(plan.rows[0].payload.price,4.79)
+})
+
+test('gerador divide a coleta em lotes aceitos pelo importador',()=>{
+  const base=transferFixture().catalog
+  const catalog={...base,cards:Array.from({length:401},(_,i)=>({...base.cards[0],id:`rice${i}`}))}
+  const f=collectorFixture(catalog)
+  f.api.mercado('market1')
+  for(let i=0;i<401;i++) f.api.registrar({produto_id:`rice${i}`,url_compra:`https://a.test/${i}`,preco:4.29,conteudo_embalagem:1000,unidade_embalagem:'g'})
+  const files=f.api.arquivos()
+  assert.equal(files.length,3)
+  let total=0
+  for(const file of files){const plan=f.lib.planTransfer('offers',file.conteudo,f.catalog,f.edition);assert.equal(plan.errors.length,0);total+=plan.rows.length}
+  assert.equal(total,401)
+})
