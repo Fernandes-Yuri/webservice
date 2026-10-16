@@ -1,3 +1,6 @@
+export const PLANNING_PERIODS = [7, 14, 30] as const
+export type PlanningDays = typeof PLANNING_PERIODS[number]
+
 import type { RetailCard, RetailMarket, RetailNumber } from './grocery-retail'
 
 export type GroceryEdition = {
@@ -11,7 +14,7 @@ export type EditionQuote = {
 export type PackItem = { card_id: string; quantity: number }
 export type GroceryPack = {
   id: string; edition_id: string; name: string; description: string; cover_url: string | null
-  market_id: string; pack_type: 'complete' | 'category'; category: string | null; items: PackItem[]
+  market_id: string; planning_days: PlanningDays; pack_type: 'complete' | 'category'; category: string | null; items: PackItem[]
 }
 export type EditionSnapshot = { edition: GroceryEdition; quotes: EditionQuote[]; packs: GroceryPack[] }
 export type EditionOperation = 'metadata' | 'quote' | 'remove_quote' | 'pack' | 'remove_pack'

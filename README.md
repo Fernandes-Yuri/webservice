@@ -297,3 +297,9 @@ retirada/reativação do catálogo dentro da edição.
 O alimento tem um nome compartilhado entre o ingrediente e suas embalagens vinculadas.
 Editar o nome atualiza os registros no banco; os cards mostram um único título.
 A ficha inclui Fibras alimentares (g) para a embalagem inteira, com vazio distinto de zero.
+
+Os packs têm período de planejamento de 7, 14 ou 30 dias. Esse período pertence ao
+pack e não estende as datas de validade dos preços da edição. A mesma edição pode
+conter composições diferentes para cada período. O seletor mantém as quantidades
+para revisão; não multiplica uma cesta semanal pronta. As fichas de produto e
+ofertas continuam compartilhadas entre os períodos, sem duplicar o catálogo.
