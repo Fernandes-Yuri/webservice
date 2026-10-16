@@ -18,9 +18,13 @@ export function buildCatalog(ingredients: GroceryIngredient[], cards: RetailCard
     }
   }
   return [
-    ...ingredients.map(ingredient => ({ key: `ingredient:${ingredient.slug}`, name: ingredient.name,
-      category: ingredient.group || 'Sem categoria', active: ingredient.active,
-      ingredient, cards: grouped.get(ingredient.slug) || [] })),
+    ...ingredients.map(ingredient => {
+      const products = grouped.get(ingredient.slug) || []
+      const product = products.find(c => c.active) || products[0]
+      return { key: 'ingredient:' + ingredient.slug, name: product?.name || ingredient.name,
+        category: ingredient.group || 'Sem categoria', active: ingredient.active,
+        ingredient, cards: products }
+    }),
     ...cards.filter(card => !card.linked_ingredient_slug || !slugs.has(card.linked_ingredient_slug))
       .map(card => ({ key: `product:${card.id}`, name: card.name, category: card.category,
         active: card.active, ingredient: null, cards: [card] })),

@@ -7,7 +7,7 @@ export type RetailQuote = {
 export type RetailCard = {
   id: string; name: string; category: string; image_url: string; package_display: string
   package_net_value: RetailNumber; package_unit: 'g' | 'ml' | 'un'; kcal_per_package: RetailNumber
-  carbs_g: RetailNumber; protein_g: RetailNumber; fat_g: RetailNumber; price_avg: RetailNumber
+  carbs_g: RetailNumber; protein_g: RetailNumber; fat_g: RetailNumber; fiber_g?: RetailNumber | null; price_avg: RetailNumber
   linked_ingredient_slug: string | null; clinical_tags: string[]; active: boolean; markets: RetailQuote[]
 }
 export type RetailSnapshot = {

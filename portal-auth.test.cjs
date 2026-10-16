@@ -865,7 +865,7 @@ test('rota CSV salva ofertas só no rascunho com revisão sequencial e mantém p
 
 test('rota CSV relata linhas confirmadas quando a gravação é interrompida',async()=>{
   const f=transferRouteFixture({failAt:2})
-  const csv=f.lib.exportCatalog([{...f.card,name:'Primeiro'}, {...f.card,id:'novo',name:'Segundo'}])
+  const csv=f.lib.exportCatalog([{...f.card,name:'Primeiro'}, {...f.card,id:'novo',name:'Segundo',linked_ingredient_slug:null}])
   const body={kind:'catalog',action:'preview',csv}
   const preview=await (await f.request(body)).json()
   const result=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
@@ -969,4 +969,43 @@ test('gerador divide a coleta em lotes aceitos pelo importador',()=>{
   let total=0
   for(const file of files){const plan=f.lib.planTransfer('offers',file.conteudo,f.catalog,f.edition);assert.equal(plan.errors.length,0);total+=plan.rows.length}
   assert.equal(total,401)
+})
+
+test('card usa somente o nome editado do alimento, preservando o identificador do ingrediente', () => {
+  const { buildCatalog } = load('src/lib/grocery-catalog.ts', {})
+  const ingredient = { slug:'abacate-manteiga', name:'Abacate Manteiga', group:'Frutas', active:true }
+  const card = { id:'avocado430', name:'Abacate', linked_ingredient_slug:'abacate-manteiga', active:true }
+  const entries = buildCatalog([ingredient],[card])
+  assert.equal(entries.length,1)
+  assert.equal(entries[0].name,'Abacate')
+  assert.equal(entries[0].ingredient.slug,'abacate-manteiga')
+  assert.equal(entries[0].cards[0].id,'avocado430')
+  assert.equal(buildCatalog([ingredient],[])[0].name,'Abacate Manteiga')
+})
+
+test('CSV impede dois nomes concorrentes para embalagens do mesmo ingrediente', () => {
+  const f=transferFixture(),lib=transferLib()
+  const csv=lib.exportCatalog([{...f.card,name:'Arroz Especial'},{...f.card,id:'rice5',name:'Outro Arroz'}])
+  const plan=lib.planTransfer('catalog',csv,f.catalog,null)
+  assert.equal(plan.errors.length,2)
+  assert.match(plan.errors[0].message,/único nome/)
+  const one=lib.planTransfer('catalog',lib.exportCatalog([{...f.card,name:'Arroz Especial'}]),f.catalog,null)
+  assert.equal(one.errors.length,0)
+})
+
+test('CSV de fibras distingue ausente e zero e mantém a informação na coleta de imagem', () => {
+  const f=transferFixture(),lib=transferLib()
+  for(const fiber of [null,0,12.5]){
+    const card={...f.card,fiber_g:fiber}
+    const catalog={...f.catalog,cards:[card]}
+    const plan=lib.planTransfer('catalog',lib.exportCatalog([card]),catalog,null)
+    assert.equal(plan.errors.length,0)
+    assert.equal(plan.rows[0].payload.fiber_g,fiber)
+    assert.equal(plan.rows[0].action,'unchanged')
+  }
+  const card={...f.card,fiber_g:12.5}
+  const plan=lib.planTransfer('catalog',lib.exportCatalog([{...card,image_url:'https://a.test/nova.jpg',fiber_g:null}]),{...f.catalog,cards:[card]},null)
+  assert.equal(plan.errors.length,0)
+  assert.equal(plan.rows[0].payload.fiber_g,12.5)
+  assert.equal(plan.rows[0].payload.image_url,'https://a.test/nova.jpg')
 })
