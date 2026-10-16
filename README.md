@@ -228,3 +228,52 @@ Os endpoints antigos `/api/admin/grocery-prices/import` e
 `/api/admin/grocery-ingredients/import` foram removidos do portal, assim como o exportador
 antigo e seus transportes. O endpoint autenticado atual é `POST /api/admin/grocery-transfer`,
 com ações `preview` e `apply`. As validações de preço, unidade e referência continuam no Gateway.
+
+### Kit de coleta supervisionada para Firefox
+
+No painel CSV, selecione uma semana e abra **Coleta supervisionada no Firefox**:
+
+- **Kit de coleta JSON** fornece IDs reais de produtos e mercados ativos, nomes, tamanho
+  exato das embalagens, links conhecidos e ingredientes ainda sem produto.
+- **Gerador para Firefox** é um JS independente, sem dependências nem credenciais do portal.
+  O coletor executado na página registra valores observados via BragaColeta.registrar.
+  É um gerador de CSV, não um extrator específico de supermercado: não navega, não faz
+  requisições e não interage com desafios. Extração por seletor depende do script do site.
+
+Execute o arquivo no console da página ou incorpore ao coletor. Consulte
+BragaColeta.kit, selecione BragaColeta.mercado('mercado_id') e registre, por exemplo:
+
+    BragaColeta.registrar({
+      produto_id: 'ID_REAL_DO_KIT',
+      url_compra: location.href,
+      preco: 'R$ 4,29',
+      conteudo_embalagem: 1000,
+      unidade_embalagem: 'g',
+      quantidade_minima: 1,
+      exige_clube: false,
+      condicoes: 'Conferir loja, CEP e condições da oferta'
+    });
+    BragaColeta.imagem('ID_REAL_DO_KIT', 'https://.../imagem.jpg');
+    BragaColeta.baixar();
+
+O conteúdo e unidade devem representar a embalagem observada, não a embalagem desejada.
+O gerador rejeita 5 kg para um produto de 1 kg e aceita preço numérico ou texto simples
+R$ 4,29, rejeitando preço ambíguo. URLs relativas são resolvidas pela página; links de
+compra e de imagem são registrados separadamente. A data é gerada no momento do registro,
+e a confirmação permanece nao, mesmo que o coletor tente marcá-la como conferida.
+
+A coleta persiste no localStorage do site e da semana, inclusive após recarga e
+reinjeção. resumo() apresenta os totais; arquivos() retorna nome/conteúdo de cada lote;
+baixar() dispara downloads; limpar() remove somente a coleta local. O armazenamento é
+separado por domínio: em outro supermercado, execute o gerador e baixe o lote daquele site.
+Os arquivos são divididos pelos limites de linhas e bytes do importador. Repetir produto
+e mercado atualiza a observação local, sem duplicar a linha.
+
+Importe ofertas-*.csv como ofertas e imagens-catalogo-*.csv como catálogo. A atualização
+de imagem não altera os valores nutricionais existentes. Produtos ainda sem embalagem e
+nutrição precisam ter o cadastro completado antes de receber ofertas; não há preenchimento
+presumido de dados nutricionais ou revisões clínicas.
+
+Validação: testes do gerador contra o importador e execução em Firefox com página simulada,
+incluindo leitura de DOM, URL relativa, preço, persistência após recarga e downloads reais.
+Isso não certifica seletores ou disponibilidade de um site externo específico.

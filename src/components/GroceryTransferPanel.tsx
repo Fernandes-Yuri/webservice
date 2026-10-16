@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { columnsFor, exportCatalog, exportOffers, writeCsv, TRANSFER_BYTES, TRANSFER_LIMIT, type TransferKind, type TransferPlan } from '@/lib/grocery-transfer'
 import type { RetailSnapshot } from '@/lib/grocery-retail'
 import type { EditionSnapshot } from '@/lib/grocery-editorial'
+import { collectorKit, collectorScript } from '@/lib/grocery-collector'
 import { editorialRequest } from '@/lib/grocery-editorial-client'
 
 const button = 'inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
@@ -12,8 +13,8 @@ const actionLabels = { create: 'Criar', update: 'Atualizar', unchanged: 'Sem alt
 const fieldLabels: Record<string, string> = { id:'Identificador', name:'Nome', category:'Categoria', image_url:'Imagem', package_display:'Embalagem', package_net_value:'Conteúdo', package_unit:'Unidade', kcal_per_package:'Calorias', carbs_g:'Carboidratos', protein_g:'Proteínas', fat_g:'Gorduras', price_avg:'Referência', linked_ingredient_slug:'Ingrediente', active:'Ativo', price:'Preço', product_store_url:'URL de compra', researched_at:'Data da pesquisa', confirmed:'Conferido', conditions:'Condições', minimum_quantity:'Quantidade mínima', membership_required:'Clube', card_id:'Produto', market_id:'Mercado' }
 type Result = { status: 'complete' | 'partial'; savedLines: number[]; failedLine?: number; message: string }
 type Preview = { plan: TransferPlan; digest: string; edition?: EditionSnapshot; result?: Result }
-function download(name: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+function download(name: string, content: string, type = 'text/csv;charset=utf-8') {
+  const url = URL.createObjectURL(new Blob([content], { type }))
   const link = document.createElement('a'); link.href = url; link.download = name; link.click(); URL.revokeObjectURL(url)
 }
 export default function GroceryTransferPanel({ catalog, edition, disabled, onApplied }: {
@@ -42,6 +43,24 @@ export default function GroceryTransferPanel({ catalog, edition, disabled, onApp
       <p className="text-sm text-slate-600">Dois modelos: catálogo de produtos e ofertas da semana. Use CSV UTF-8 separado por ponto e vírgula, até {TRANSFER_LIMIT} linhas e 1 MiB. Valores decimais aceitam vírgula ou ponto, sem separador de milhar.</p>
       <label className="block text-sm font-semibold">Modelo CSV<select aria-label="Modelo CSV" className={input + ' mt-1'} disabled={busy} value={kind} onChange={e => { setKind(e.target.value as TransferKind); changeCsv('') }}><option value="catalog">Catálogo de produtos e embalagens</option><option value="offers">Ofertas da semana selecionada</option></select></label>
       <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={() => download(kind === 'catalog' ? 'modelo-catalogo.csv' : 'modelo-ofertas.csv', writeCsv(columnsFor(kind), []))}>Baixar modelo vazio</button><button className={button} disabled={busy || disabled || kind === 'offers' && !edition} onClick={() => download(kind === 'catalog' ? 'catalogo-produtos.csv' : `ofertas-${edition!.edition.id}.csv`, kind === 'catalog' ? exportCatalog(catalog.cards) : exportOffers(edition!))}>Exportar dados atuais</button><button className={button} onClick={() => setReference(!reference)} aria-expanded={reference}>Consultar identificadores e colunas</button></div>
+      <details className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+        <summary className="cursor-pointer text-sm font-bold">Coleta supervisionada no Firefox</summary>
+        <div className="mt-3 space-y-3 text-sm"><p>Baixe os identificadores e o gerador para o script de pesquisa. O gerador monta os CSVs de ofertas e imagens, preservando a ficha nutricional já cadastrada. Ele não navega nem extrai dados da página sozinho.</p>
+          <div className="flex flex-wrap gap-2"><button className={button} disabled={busy || disabled || !edition} onClick={() => download('kit-coleta-' + edition!.edition.id + '.json', JSON.stringify(collectorKit(catalog, edition!), null, 2), 'application/json')}>Baixar kit de coleta JSON</button><button className={button} disabled={busy || disabled || !edition} onClick={() => download('gerador-coleta-' + edition!.edition.id + '.js', collectorScript(catalog, edition!), 'text/javascript;charset=utf-8')}>Baixar gerador para Firefox</button></div>
+          {!edition && <p>Selecione uma semana acima para gerar o kit com os identificadores corretos.</p>}
+          <ol className="list-decimal space-y-1 pl-5"><li>Execute o conteúdo do gerador no console da página do mercado ou incorpore-o ao seu coletor.</li><li>Escolha o mercado com <code>BragaColeta.mercado(&apos;mercado_id&apos;)</code>. Os IDs estão em <code>BragaColeta.kit</code>.</li><li>O coletor registra os valores observados no exemplo abaixo. Use o preço da embalagem, informe condições de clube/atacado e o conteúdo real da embalagem; a de 5 kg será rejeitada para o produto de 1 kg.</li><li>Use <code>BragaColeta.baixar()</code> e importe os CSVs no modelo correspondente. Todas as ofertas entram a conferir.</li></ol>
+          <pre className="overflow-x-auto rounded-lg bg-white p-3 text-xs">{`BragaColeta.registrar({
+  produto_id: 'ID_DO_PRODUTO',
+  url_compra: location.href,
+  preco: 'R$ 4,29',
+  conteudo_embalagem: 1000,
+  unidade_embalagem: 'g'
+});
+BragaColeta.imagem('ID_DO_PRODUTO', 'https://.../foto.jpg');
+BragaColeta.baixar();`}</pre>
+          <p className="text-xs text-slate-600">A coleta fica no armazenamento local de cada site e semana, inclusive após recarregar a página. Em outro domínio, baixe e importe o lote daquele mercado separadamente. Não há envio automático ao portal. Itens ainda sem produto/embalagem e dados nutricionais precisam ter o cadastro completado antes da coleta de ofertas.</p>
+        </div>
+      </details>
       {kind === 'offers' && <p className="text-sm text-emerald-800">{edition ? `Semana: ${edition.edition.title} • semana_id: ${edition.edition.id}` : 'Selecione ou crie uma semana acima para importar e exportar ofertas.'}</p>}
       {reference && <div className="space-y-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
         <p><b>Catálogo:</b> versao_modelo=1; produto_id estável; ingrediente_slug opcional; nome; categoria; imagem_url HTTPS; embalagem (ex.: Pacote de 1 kg); conteudo_embalagem; unidade_embalagem (g/ml/un); kcal_embalagem, carboidratos_g, proteinas_g e gorduras_g para a embalagem inteira, no estado em que o alimento é vendido; preco_referencia; ativo (sim/nao).</p>
