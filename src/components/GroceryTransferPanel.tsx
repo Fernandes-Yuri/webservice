@@ -1,0 +1,72 @@
+'use client'
+
+import { useState } from 'react'
+import { columnsFor, exportCatalog, exportOffers, writeCsv, TRANSFER_BYTES, TRANSFER_LIMIT, type TransferKind, type TransferPlan } from '@/lib/grocery-transfer'
+import type { RetailSnapshot } from '@/lib/grocery-retail'
+import type { EditionSnapshot } from '@/lib/grocery-editorial'
+import { editorialRequest } from '@/lib/grocery-editorial-client'
+
+const button = 'inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
+const input = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950'
+const actionLabels = { create: 'Criar', update: 'Atualizar', unchanged: 'Sem alteração' }
+const fieldLabels: Record<string, string> = { id:'Identificador', name:'Nome', category:'Categoria', image_url:'Imagem', package_display:'Embalagem', package_net_value:'Conteúdo', package_unit:'Unidade', kcal_per_package:'Calorias', carbs_g:'Carboidratos', protein_g:'Proteínas', fat_g:'Gorduras', price_avg:'Referência', linked_ingredient_slug:'Ingrediente', active:'Ativo', price:'Preço', product_store_url:'URL de compra', researched_at:'Data da pesquisa', confirmed:'Conferido', conditions:'Condições', minimum_quantity:'Quantidade mínima', membership_required:'Clube', card_id:'Produto', market_id:'Mercado' }
+type Result = { status: 'complete' | 'partial'; savedLines: number[]; failedLine?: number; message: string }
+type Preview = { plan: TransferPlan; digest: string; edition?: EditionSnapshot; result?: Result }
+function download(name: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a'); link.href = url; link.download = name; link.click(); URL.revokeObjectURL(url)
+}
+export default function GroceryTransferPanel({ catalog, edition, disabled, onApplied }: {
+  catalog: RetailSnapshot; edition: EditionSnapshot | null; disabled: boolean; onApplied: (edition?: EditionSnapshot) => Promise<void>
+}) {
+  const [kind, setKind] = useState<TransferKind>('catalog')
+  const [csv, setCsv] = useState('')
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [reference, setReference] = useState(false)
+  function changeCsv(value: string) { setCsv(value); setPreview(null); setResult(null); setError('') }
+  async function run(action: 'preview' | 'apply') {
+    setBusy(true); setError('')
+    try {
+      const data = await editorialRequest<Preview>('/api/admin/grocery-transfer', 'POST', { action, kind, csv, editionId: kind === 'offers' ? edition?.edition.id : undefined, digest: action === 'apply' ? preview?.digest : undefined })
+      if (action === 'preview') { setPreview(data); setResult(null) }
+      else { setPreview(null); setResult(data.result || null); await onApplied(data.edition || undefined) }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha na transferência.'); if (action === 'apply') setPreview(null) }
+    finally { setBusy(false) }
+  }
+  return <details className="rounded-2xl border border-slate-200 bg-white p-4">
+    <summary className="cursor-pointer font-bold">Importar e exportar CSV</summary>
+    <div className="mt-4 space-y-4">
+      <p className="text-sm text-slate-600">Dois modelos: catálogo de produtos e ofertas da semana. Use CSV UTF-8 separado por ponto e vírgula, até {TRANSFER_LIMIT} linhas e 1 MiB. Valores decimais aceitam vírgula ou ponto, sem separador de milhar.</p>
+      <label className="block text-sm font-semibold">Modelo CSV<select aria-label="Modelo CSV" className={input + ' mt-1'} disabled={busy} value={kind} onChange={e => { setKind(e.target.value as TransferKind); changeCsv('') }}><option value="catalog">Catálogo de produtos e embalagens</option><option value="offers">Ofertas da semana selecionada</option></select></label>
+      <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={() => download(kind === 'catalog' ? 'modelo-catalogo.csv' : 'modelo-ofertas.csv', writeCsv(columnsFor(kind), []))}>Baixar modelo vazio</button><button className={button} disabled={busy || disabled || kind === 'offers' && !edition} onClick={() => download(kind === 'catalog' ? 'catalogo-produtos.csv' : `ofertas-${edition!.edition.id}.csv`, kind === 'catalog' ? exportCatalog(catalog.cards) : exportOffers(edition!))}>Exportar dados atuais</button><button className={button} onClick={() => setReference(!reference)} aria-expanded={reference}>Consultar identificadores e colunas</button></div>
+      {kind === 'offers' && <p className="text-sm text-emerald-800">{edition ? `Semana: ${edition.edition.title} • semana_id: ${edition.edition.id}` : 'Selecione ou crie uma semana acima para importar e exportar ofertas.'}</p>}
+      {reference && <div className="space-y-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+        <p><b>Catálogo:</b> versao_modelo=1; produto_id estável; ingrediente_slug opcional; nome; categoria; imagem_url HTTPS; embalagem (ex.: Pacote de 1 kg); conteudo_embalagem; unidade_embalagem (g/ml/un); kcal_embalagem, carboidratos_g, proteinas_g e gorduras_g para a embalagem inteira, no estado em que o alimento é vendido; preco_referencia; ativo (sim/nao).</p>
+        <p><b>Ofertas:</b> versao_modelo=1; semana_id; produto_id; mercado_id cadastrado e ativo; url_compra; preco; pesquisado_em em ISO com fuso (ex.: 2026-10-16T12:00:00-03:00); confirmado (sim/nao); condicoes; quantidade_minima inteira (padrão 1); exige_clube (sim/nao, padrão nao).</p>
+        <p>Todos os cabeçalhos do modelo devem estar presentes. Campos vazios preservam o valor existente; não apagam dados. Novos produtos precisam dos dados completos; ingrediente_slug é opcional. Novas ofertas precisam de link, preço, data e confirmação explícita. Uma linha inválida impede iniciar a gravação do lote. Cada produto tem uma embalagem fixa; 5 kg não substitui 1 kg.</p>
+        <div className="max-h-52 overflow-y-auto"><p className="font-bold">Produtos cadastrados</p>{catalog.cards.map(c => <p key={c.id} className="break-all">{c.id} — {c.name} ({c.package_display})</p>)}<p className="mt-2 font-bold">Ingredientes</p>{catalog.ingredients.map(i => <p key={i.slug}>{i.slug} — {i.name} ({i.unit})</p>)}<p className="mt-2 font-bold">Supermercados</p>{catalog.markets.map(m => <p key={m.id}>{m.id} — {m.name}{!m.active ? ' (inativo)' : ''}</p>)}</div>
+      </div>}
+      <fieldset disabled={busy} className="space-y-3">
+        <label className="block text-sm font-semibold">Arquivo CSV<input aria-label="Arquivo CSV" className="mt-1 block w-full text-sm" type="file" accept=".csv,text/csv" onChange={async e => {
+          const file = e.target.files?.[0]; if (!file) return
+          changeCsv('')
+          if (file.size > TRANSFER_BYTES) { setError('O arquivo deve ter no máximo 1 MiB.'); return }
+          try { changeCsv(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())) } catch { setError('Não foi possível ler o arquivo. Salve como CSV UTF-8.') }
+        }} /></label>
+        <label className="block text-sm font-semibold">Conteúdo CSV<textarea aria-label="Conteúdo CSV" className={input + ' mt-1 min-h-40 font-mono text-xs'} value={csv} onChange={e => changeCsv(e.target.value)} placeholder={columnsFor(kind).join(';')} /></label>
+      </fieldset>
+      <button className={button} disabled={busy || disabled || !csv.trim() || kind === 'offers' && !edition} onClick={() => void run('preview')}>{busy ? 'Processando...' : 'Validar e visualizar prévia'}</button>
+      {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {result && <div role="status" className={`rounded-xl p-3 text-sm ${result.status === 'complete' ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}`}><p>{result.message}</p>{result.status === 'partial' && <p>Linhas com salvamento confirmado: {result.savedLines.join(', ') || 'nenhuma'}. Revalide o mesmo arquivo; linhas já iguais serão mantidas.</p>}</div>}
+      {preview && <div className="space-y-3"><h4 className="font-bold">Prévia da importação</h4><p className="text-sm">{preview.plan.rows.filter(r => r.action === 'create').length} a criar • {preview.plan.rows.filter(r => r.action === 'update').length} a atualizar • {preview.plan.rows.filter(r => r.action === 'unchanged').length} sem alteração • {preview.plan.errors.length} erro(s)</p>
+        {preview.plan.errors.length > 0 && <ul role="alert" className="max-h-56 list-disc overflow-y-auto rounded-xl bg-red-50 p-4 pl-8 text-sm text-red-800">{preview.plan.errors.map((e, index) => <li key={index}>Linha {e.line}: {e.message}</li>)}</ul>}
+        <div className="max-h-96 space-y-2 overflow-y-auto">{preview.plan.rows.map(row => <details key={row.line} className="rounded-xl border border-slate-200 p-3 text-sm"><summary className="cursor-pointer">Linha {row.line}: {row.name} • <b>{actionLabels[row.action]}</b></summary><dl className="mt-2 space-y-2 break-words text-xs">{row.changes.map(field => <div key={field}><dt className="font-semibold">{fieldLabels[field] || field}</dt><dd>{row.before ? `${String(row.before[field] ?? '(vazio)')} → ` : ''}{String(row.payload[field] ?? '(vazio)')}</dd></div>)}</dl></details>)}</div>
+        <p className="text-xs text-slate-500">A gravação ocorre linha a linha. Em caso de falha, o portal informa as linhas confirmadas para você revalidar e continuar. Não exclui produtos nem publica packs automaticamente.</p>
+        <button className={button + ' bg-emerald-700 text-white hover:bg-emerald-800'} disabled={busy || disabled || !!preview.plan.errors.length || !preview.plan.rows.some(r => r.action !== 'unchanged')} onClick={() => void run('apply')}>Confirmar importação revisada</button>
+      </div>}
+    </div>
+  </details>
+}

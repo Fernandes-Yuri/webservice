@@ -113,7 +113,7 @@ function load(file, mocks = {}, fetchMock = global.fetch) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText
   const testModule = { exports: {} }
-  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, URLSearchParams, fetch: fetchMock }
+  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, TextEncoder, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, URLSearchParams, fetch: fetchMock }
   vm.runInNewContext(source, context, { filename })
   return testModule.exports
 }
@@ -382,26 +382,6 @@ test('falha do gateway separa status e mensagem amigável', () => {
   assert.equal(gatewayFailure(new Error('sem status')).status, 502)
 })
 
-test('importação em lote barra sessão inválida e repassa o corpo ao gateway', async () => {
-  let valid = false
-  const seen = []
-  const mocks = groceryMocks({
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid }) },
-    '@/lib/gateway': { importIngredientPrices: async (body, type) => { seen.push({ body, type }); return { importados: 1, erros: 0, detalhes: [] } } },
-  })
-  const route = load('src/app/api/admin/grocery-prices/import/route.ts', mocks)
-  const csv = 'slug,price\npao-frances,8.50\n'
-  const denied = await route.POST(new Request('http://localhost', { method: 'POST', body: csv, headers: { 'content-type': 'text/csv' } }))
-  assert.equal(denied.status, 401)
-  assert.equal(seen.length, 0)
-  valid = true
-  const empty = await route.POST(new Request('http://localhost', { method: 'POST', body: '   ', headers: { 'content-type': 'text/csv' } }))
-  assert.equal(empty.status, 400)
-  const ok = await route.POST(new Request('http://localhost', { method: 'POST', body: csv, headers: { 'content-type': 'text/csv' } }))
-  assert.equal(ok.status, 200)
-  assert.deepEqual(seen[0], { body: csv, type: 'text/csv' })
-})
-
 test('preço manual valida slug e valor e propaga a recusa do gateway', async () => {
   const calls = []
   const mocks = groceryMocks({
@@ -525,37 +505,6 @@ test('dúzia, mililitro e unidade chegam intactos ao gateway', async () => {
   await route.PUT(priceRequest({ slug: 'leite', price: 5.5, sale_price: 5.5, sale_size: 1000, sale_unit: 'ml' }))
   await route.PUT(priceRequest({ slug: 'pao-frances', price: 0.85, sale_price: 10.2, sale_size: 12, sale_unit: 'un' }))
   assert.deepEqual(sent.map((s) => s.sale.sale_unit), ['dz', 'ml', 'un'])
-})
-
-test('import de metadados exige sessão, preserva CSV e limita corpo', async () => {
-  let valid = false
-  const calls = []
-  const route = load('src/app/api/admin/grocery-ingredients/import/route.ts', groceryMocks({
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid }) },
-    '@/lib/gateway': { importIngredientMetadata: async (body, type) => { calls.push({ body, type }); return { importados: 1, erros: 0, detalhes: [] } } },
-  }))
-  const csv = 'slug;minimum;step\npao-frances;150;50\n'
-  const request = body => new Request('http://localhost', { method: 'POST', body, headers: { 'content-type': 'text/csv;charset=utf-8' } })
-  assert.equal((await route.POST(request(csv))).status, 401)
-  assert.equal(calls.length, 0)
-  valid = true
-  assert.equal((await route.POST(request(' '))).status, 400)
-  assert.equal((await route.POST(request('x'.repeat(1024 * 1024 + 1)))).status, 413)
-  assert.equal((await route.POST(request(csv))).status, 200)
-  assert.equal(calls[0].body, csv)
-  assert.equal(calls[0].type, 'text/csv')
-})
-
-test('export CSV inclui embalagem e metadados com escape e decimal pt-BR', () => {
-  const { exportGroceryCsv } = load('src/lib/grocery-csv.ts')
-  const csv = exportGroceryCsv([{ slug: 'queijo', name: 'Queijo "especial"; fresco', unit: 'kg', active: false,
-    source: 'manual', price_avg: 59.33, sale_price: 8.90, sale_size: 150, sale_unit: 'g',
-    minimum: 150, step: 150, grams_per_unit: null, group: 'Laticínios' }])
-  assert.ok(csv.startsWith('\uFEFFslug;name;unit;active;source;price_avg;'))
-  assert.ok(csv.includes('"Queijo ""especial""; fresco"'))
-  assert.ok(csv.includes('"59,33";"8,9";"150";"g";"150";"150";"";"Laticínios"'))
-  assert.ok(csv.includes('"false"'))
-  assert.ok(exportGroceryCsv([{ name: '=1+1' }]).includes('"\'=1+1"'))
 })
 
 test('edição repassa step e minimum sem perder os campos', async () => {
@@ -773,4 +722,167 @@ test('ofertas conservam preço e URL por mercado sem substituir embalagem semana
   const afterWithdrawal = productOffers('arroz1', quotes.filter(q => q.market_id !== 'b'), markets)
   assert.equal(afterWithdrawal[0].market.id, 'a')
   assert.equal(afterWithdrawal[0].price, '4.79')
+})
+
+function transferFixture() {
+  const card = { id:'rice1', name:'Arroz "Tipo 1"; cru', category:'Grãos', image_url:'https://example.test/arroz.jpg', package_display:'Pacote 1 kg', package_net_value:'1000.00', package_unit:'g', kcal_per_package:'3580', carbs_g:'780', protein_g:'70', fat_g:'10', price_avg:'4.29', linked_ingredient_slug:'arroz', clinical_tags:['isDiabetesSafe'], active:true, markets:[] }
+  const market = { id:'market1', name:'Mercado A', active:true }
+  const catalog = { cards:[card], markets:[market,{id:'market2',name:'Mercado B',active:true}], ingredients:[{slug:'arroz',name:'Arroz',unit:'kg'}] }
+  const quote = {card_id:'rice1',market_id:'market1',price:'4.29',product_store_url:'https://example.test/rice1',researched_at:'2020-01-01T12:00:00Z',confirmed:true,conditions:'Clube; "promoção"\nAté sexta',minimum_quantity:1,membership_required:false}
+  const edition = {edition:{id:'week1',revision:1}, quotes:[quote], packs:[]}
+  return {card,catalog,quote,edition}
+}
+function transferLib() { return load('src/lib/grocery-transfer.ts') }
+
+test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças nem perda nutricional', () => {
+  const lib=transferLib(), {catalog,edition}=transferFixture()
+  for (const [kind,csv] of [['catalog',lib.exportCatalog(catalog.cards)],['offers',lib.exportOffers(edition)]]) {
+    const plan=lib.planTransfer(kind,csv,catalog,edition)
+    assert.equal(plan.errors.length,0,JSON.stringify(plan.errors))
+    assert.equal(plan.rows[0].action,'unchanged')
+  }
+  const csv=lib.exportCatalog(catalog.cards)
+  assert.ok(csv.includes('"4,29"'))
+  assert.ok(csv.includes('"Arroz ""Tipo 1""; cru"'))
+  assert.ok(!csv.includes('clinical_tags'))
+})
+
+test('CSV preserva células vazias e exige dados completos para produto novo', () => {
+  const lib=transferLib(),{catalog}=transferFixture()
+  const partial=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'1',produto_id:'rice1',nome:'Arroz alterado'}])
+  const plan=lib.planTransfer('catalog',partial,catalog,null)
+  assert.equal(plan.errors.length,0)
+  assert.equal(plan.rows[0].action,'update')
+  assert.equal(plan.rows[0].payload.name,'Arroz alterado')
+  assert.equal(plan.rows[0].payload.kcal_per_package,3580)
+  assert.equal(plan.rows[0].payload.linked_ingredient_slug,'arroz')
+  assert.equal(plan.rows[0].payload.clinical_tags[0],'isDiabetesSafe')
+  const missing=lib.planTransfer('catalog',partial.replace('rice1','novo'),catalog,null)
+  assert.equal(missing.errors.length,1)
+  const csv=lib.exportCatalog([{...catalog.cards[0],id:'novo',clinical_tags:[]}])
+  const created=lib.planTransfer('catalog',csv,catalog,null)
+  assert.equal(created.errors.length,0)
+  assert.equal(created.rows[0].action,'create')
+  assert.equal(created.rows[0].payload.clinical_tags.length,0)
+})
+
+test('CSV rejeita formato antigo, coluna desconhecida, duplicata, unidade incompatível e aspas abertas', () => {
+  const lib=transferLib(),{catalog}=transferFixture(), csv=lib.exportCatalog(catalog.cards)
+  for (const bad of [
+    'slug,price\narroz,4.29', csv.replace('versao_modelo','coluna_ignorada'),
+    lib.exportCatalog([catalog.cards[0],catalog.cards[0]]),
+    lib.exportCatalog([{...catalog.cards[0],package_unit:'ml'}]),
+    lib.exportCatalog([{...catalog.cards[0],protein_g:-1}]),
+    csv+'"aspas abertas', lib.writeCsv(lib.CATALOG_COLUMNS,[]),
+    lib.exportCatalog([{...catalog.cards[0],image_url:'javascript:alert(1)'}]),
+  ]) assert.ok(lib.planTransfer('catalog',bad,catalog,null).errors.length>0,bad)
+})
+
+test('CSV protege fórmulas de planilha sem corromper o nome no retorno', () => {
+  const lib=transferLib(),{catalog}=transferFixture()
+  for (const name of ['=1+1',"'=1+1",'@nome',"'nome",'Nome\ncom quebra']) {
+    const card={...catalog.cards[0],name}, csv=lib.exportCatalog([card])
+    const plan=lib.planTransfer('catalog',csv,{...catalog,cards:[card]},null)
+    assert.equal(plan.errors.length,0)
+    assert.equal(plan.rows[0].action,'unchanged')
+    assert.equal(plan.rows[0].payload.name,name)
+  }
+})
+
+test('ofertas CSV validam mercado cadastrado, semana, data, link, confirmação e condições', () => {
+  const lib=transferLib(),{catalog,edition,quote}=transferFixture()
+  const row={versao_modelo:'1',semana_id:'week1',produto_id:'rice1',mercado_id:'market2',url_compra:'https://b.test/arroz',preco:'4,79',pesquisado_em:'2020-01-01T09:00:00-03:00',confirmado:'nao',quantidade_minima:'1',exige_clube:'nao'}
+  const plan=lib.planTransfer('offers',lib.writeCsv(lib.OFFER_COLUMNS,[row]),catalog,edition)
+  assert.equal(plan.errors.length,0)
+  assert.equal(plan.rows[0].action,'create')
+  assert.equal(plan.rows[0].payload.price,4.79)
+  assert.equal(plan.rows[0].payload.confirmed,false)
+  assert.equal(plan.rows[0].payload.researched_at,'2020-01-01T12:00:00.000Z')
+  for (const override of [{semana_id:'week2'},{produto_id:'desconhecido'},{mercado_id:'ausente'},{url_compra:''},{confirmado:''},{pesquisado_em:'2020-01-01T12:00:00'},{pesquisado_em:'2999-01-01T12:00:00Z'},{pesquisado_em:'2020-02-30T12:00:00Z'},{quantidade_minima:'1,5'},{preco:'4.299'}]) {
+    assert.ok(lib.planTransfer('offers',lib.writeCsv(lib.OFFER_COLUMNS,[{...row,...override}]),catalog,edition).errors.length>0,JSON.stringify(override))
+  }
+  const inactive={...catalog,markets:catalog.markets.map(m=>({...m,active:false}))}
+  assert.ok(lib.planTransfer('offers',lib.writeCsv(lib.OFFER_COLUMNS,[row]),inactive,edition).errors.length)
+  // Existing inactive offers can be exported and read unchanged without writing them again.
+  assert.equal(lib.planTransfer('offers',lib.exportOffers(edition),inactive,edition).rows[0].action,'unchanged')
+  assert.equal(quote.price,'4.29')
+})
+
+function transferRouteFixture({valid=true,failAt=0}={}) {
+  const lib=transferLib(),f=transferFixture(),writes=[]
+  const route=load('src/lib/grocery-transfer-route.ts',groceryMocks({
+    '@/lib/adminAuth':{verifyAdminSessionToken:async()=>({valid})},
+    '@/lib/grocery-transfer':lib,
+    '@/lib/gateway':{
+      groceryRetailGateway:async(action,body)=>{if(action==='list')return f.catalog;writes.push(body);if(failAt&&writes.length===failAt)throw new Error('Gateway 503 indisponível');return {}},
+      groceryEditorialGateway:async(action,id,body)=>{
+        assert.equal(id,'week1')
+        if(action==='get')return f.edition
+        assert.equal(body.expected_revision,f.edition.edition.revision)
+        writes.push(body); if(failAt&&writes.length===failAt)throw new Error('Gateway 503 indisponível')
+        f.edition.edition.revision++; f.edition.quotes=f.edition.quotes.filter(q=>q.market_id!==body.payload.market_id).concat(body.payload)
+        return f.edition
+      },
+    },
+  }))
+  const request=body=>route.groceryTransferRoute(new Request('http://localhost',{method:'POST',body:JSON.stringify(body)}))
+  return {...f,lib,writes,request}
+}
+
+test('rota CSV exige sessão, prévia revisada e nenhuma linha inválida antes de gravar',async()=>{
+  const denied=transferRouteFixture({valid:false})
+  assert.equal((await denied.request({})).status,401)
+  const f=transferRouteFixture(), csv=f.lib.exportCatalog([{...f.card,name:'Alterado'}])
+  const body={kind:'catalog',action:'preview',csv}
+  const preview=await (await f.request(body)).json()
+  assert.equal(f.writes.length,0)
+  assert.equal((await f.request({...body,action:'apply',digest:'inventado'})).status,409)
+  f.catalog.cards[0].price_avg='8.00'
+  assert.equal((await f.request({...body,action:'apply',digest:preview.data.digest})).status,409)
+  assert.equal(f.writes.length,0)
+  const bad=f.lib.exportCatalog([{...f.card,id:'novo',image_url:'http://inseguro.test/img'}])
+  const invalid=await (await f.request({...body,csv:bad})).json()
+  assert.equal((await f.request({...body,csv:bad,action:'apply',digest:invalid.data.digest})).status,422)
+  assert.equal(f.writes.length,0)
+})
+
+test('rota CSV salva ofertas só no rascunho com revisão sequencial e mantém preços distintos',async()=>{
+  const f=transferRouteFixture()
+  const csv=f.lib.exportOffers({...f.edition,quotes:[{...f.quote,price:5},{...f.quote,market_id:'market2',price:6,product_store_url:'https://b.test/rice'}]})
+  const body={kind:'offers',editionId:'week1',action:'preview',csv}
+  const preview=await (await f.request(body)).json()
+  const applied=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
+  assert.equal(applied.data.result.status,'complete')
+  assert.equal(applied.data.result.savedLines.length,2)
+  assert.equal(f.writes[0].expected_revision,1)
+  assert.equal(f.writes[1].expected_revision,2)
+  assert.equal(f.writes[0].operation,'quote')
+  assert.equal(f.writes[0].payload.price,5)
+  assert.equal(f.writes[1].payload.price,6)
+  const again=await (await f.request(body)).json()
+  assert.ok(again.data.plan.rows.every(row=>row.action==='unchanged'))
+})
+
+test('rota CSV relata linhas confirmadas quando a gravação é interrompida',async()=>{
+  const f=transferRouteFixture({failAt:2})
+  const csv=f.lib.exportCatalog([{...f.card,name:'Primeiro'}, {...f.card,id:'novo',name:'Segundo'}])
+  const body={kind:'catalog',action:'preview',csv}
+  const preview=await (await f.request(body)).json()
+  const result=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
+  assert.equal(result.data.result.status,'partial')
+  assert.equal(result.data.result.savedLines.length,1)
+  assert.equal(result.data.result.savedLines[0],2)
+  assert.equal(result.data.result.failedLine,3)
+  assert.match(result.data.result.message,/sem confirmação/)
+})
+
+test('CSV limita linhas, tamanho e tipos antes de executar operações', async () => {
+  const f=transferRouteFixture(),lib=f.lib
+  const tooMany=lib.exportCatalog(Array.from({length:lib.TRANSFER_LIMIT+1},(_,i)=>({...f.card,id:`p${i}`})))
+  assert.match(lib.planTransfer('catalog',tooMany,f.catalog,null).errors[0].message,/linhas por lote/)
+  assert.match(lib.planTransfer('catalog','x'.repeat(lib.TRANSFER_BYTES+1),f.catalog,null).errors[0].message,/1 MiB/)
+  for(const body of [null,[],{kind:'catalog',action:'apply',csv:9},{kind:'offers',action:'preview',csv:'x'},{kind:'catalog',action:'preview',csv:'x'.repeat(lib.TRANSFER_BYTES+1)}]) {
+    assert.equal((await f.request(body)).status,422)
+  }
+  assert.equal(f.writes.length,0)
 })
