@@ -71,7 +71,7 @@ export default function GroceryRetailManager() {
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
     <div hidden={tab !== 'ingredients'}><GroceryEditorialWorkspace catalog={snapshot} onCatalog={() => setTab('ingredients')} onMarkets={() => setTab('markets')}
-      renderResearch={(edition, locked, saveQuote, acceptImported) => <GroceryPriceManager key={catalogRefresh} renderCatalog={view => <UnifiedCatalog view={view} catalog={snapshot} edition={edition} busy={busy || loading} quoteBusy={locked} saveProduct={save} saveQuote={saveQuote} onTransferred={async updated => { if (updated) acceptImported(updated); await reload() }} />} />}
+      renderResearch={(edition, locked, saveQuote, acceptImported) => <GroceryPriceManager key={catalogRefresh} onDeleted={async () => { await reload(); setNotice('Alimento excluído da base.'); setCatalogRefresh(n => n + 1) }} renderCatalog={view => <UnifiedCatalog view={view} catalog={snapshot} edition={edition} busy={busy || loading} quoteBusy={locked} saveProduct={save} saveQuote={saveQuote} onTransferred={async updated => { if (updated) acceptImported(updated); await reload() }} />} />}
     /></div>
     {tab === 'markets' && <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600">Somente supermercados cadastrados e ativos podem receber novas ofertas.</p><button disabled={busy || loading} className={primaryClass} onClick={() => setMarketEditor('new')}><Plus size={16} />Novo supermercado</button></div>
@@ -137,11 +137,11 @@ function UnifiedCatalog({ view, catalog, edition, busy, quoteBusy, saveProduct, 
       {selectedCard && <p className="text-xs text-slate-500">Alterações no cadastro e no rascunho não modificam packs já publicados. Revise e publique novamente para atualizar a edição no app.</p>}
     </section>}
     {!view.loading && !view.error && !visible.length && <p className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">Nenhum item corresponde aos filtros.</p>}
-    {!view.error && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visible.map(entry => <UnifiedCard key={entry.key} entry={entry} edition={edition} markets={catalog.markets} busy={busy || quoteBusy && !!edition} onEdit={() => openEntry(entry)} />)}</div>}
+    {!view.error && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visible.map(entry => <UnifiedCard key={entry.key} entry={entry} edition={edition} markets={catalog.markets} busy={busy || quoteBusy && !!edition} onEdit={() => openEntry(entry)} onDelete={entry.ingredient ? () => view.actions.remove(entry.ingredient!, entry.cards.length ? 'Este ingrediente está vinculado a ' + entry.cards.length + ' produto(s). Abra “Editar produto e ofertas” e remova o vínculo na ficha de cada embalagem antes de excluir o ingrediente. Produtos, ofertas e packs não são excluídos junto com ele.' : undefined) : undefined} />)}</div>}
   </div>
 }
 
-function UnifiedCard({ entry, edition, markets, busy, onEdit }: { entry: CatalogEntry; edition: EditionSnapshot | null; markets: RetailMarket[]; busy: boolean; onEdit: () => void }) {
+function UnifiedCard({ entry, edition, markets, busy, onEdit, onDelete }: { entry: CatalogEntry; edition: EditionSnapshot | null; markets: RetailMarket[]; busy: boolean; onEdit: () => void; onDelete?: () => void }) {
   const card = entry.cards.find(c => c.active) || entry.cards[0]
   const offers = card ? productOffers(card.id, edition?.quotes || [], markets) : []
   const usable = offers.filter(usableOffer)
@@ -154,6 +154,7 @@ function UnifiedCard({ entry, edition, markets, busy, onEdit }: { entry: Catalog
     {reference && Number(reference) > 0 ? <p className="text-sm">Referência: <b>{money(reference)}</b>{!card && <span className="text-xs text-slate-500"> / {entry.ingredient?.unit}</span>}</p> : <p className="text-sm text-amber-800">Definir preço de referência</p>}
     <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs"><p className="font-semibold">Ofertas da semana</p>{usable.length ? usable.slice(0, 3).map(offer => <p key={offer.market_id}>{offer.market.name} • <b>{money(offer.price)}</b>{offer.minimum_quantity > 1 || offer.membership_required ? ' • oferta com condições' : ''}</p>) : <p className="text-slate-500">{!edition ? 'Selecione a semana para pesquisar.' : !card ? 'Complete o cadastro para pesquisar.' : 'Sem oferta conferida nesta semana.'}</p>}{offers.some(o => !o.confirmed) && <p className="text-amber-800">Há preços a conferir.</p>}</div>
     <button className={buttonClass + ' mt-auto w-full'} disabled={busy} onClick={onEdit}>{card ? 'Editar produto e ofertas' : 'Completar cadastro'}</button>
+    {onDelete && <button className={buttonClass + ' w-full text-red-700'} disabled={busy} onClick={onDelete} aria-label={'Excluir alimento ' + entry.name}>Excluir alimento</button>}
   </article>
 }
 

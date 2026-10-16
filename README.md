@@ -277,3 +277,17 @@ presumido de dados nutricionais ou revisões clínicas.
 Validação: testes do gerador contra o importador e execução em Firefox com página simulada,
 incluindo leitura de DOM, URL relativa, preço, persistência após recarga e downloads reais.
 Isso não certifica seletores ou disponibilidade de um site externo específico.
+
+### Exclusão de alimentos
+
+Os cards de ingredientes da base têm a ação **Excluir alimento**, inclusive quando o
+cadastro ainda está pendente de imagem/embalagem. A confirmação mostra o alimento
+escolhido e permite cancelar sem enviar exclusão. Após confirmar, o portal usa o DELETE
+administrativo existente e recarrega a base e os vínculos do catálogo. Não executa
+exclusões em lote ou automáticas.
+
+Ingredientes com produtos vinculados mostram o impedimento e exigem desvincular as
+embalagens antes de excluir; produtos, ofertas e packs não são removidos em cascata.
+Contribuições de usuários também impedem exclusão, conforme a regra já existente no
+Gateway. O botão aparece nos ingredientes; produtos sem ingrediente mantêm a ação de
+retirada/reativação do catálogo dentro da edição.
