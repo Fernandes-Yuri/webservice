@@ -75,7 +75,21 @@ const EMPTY_FORM = {
   group: '',
 }
 
-export default function GroceryPriceManager({ renderMarketEditor }: { renderMarketEditor?: (item: GroceryIngredient) => ReactNode }) {
+export type IngredientCatalogActions = {
+  edit: (item: GroceryIngredient) => void
+  price: (item: GroceryIngredient) => void
+  create: () => void
+  import: () => void
+  export: () => void
+  reload: () => void
+}
+export type IngredientCatalogView = {
+  items: GroceryIngredient[]; loading: boolean; error: string | null; actions: IngredientCatalogActions
+}
+export default function GroceryPriceManager({ renderMarketEditor, renderCatalog }: {
+  renderMarketEditor?: (item: GroceryIngredient) => ReactNode
+  renderCatalog?: (view: IngredientCatalogView) => ReactNode
+}) {
   const [importMode, setImportMode] = useState<'prices' | 'metadata'>('prices')
   const [items, setItems] = useState<GroceryIngredient[]>([])
   const [loading, setLoading] = useState(true)
@@ -440,6 +454,14 @@ export default function GroceryPriceManager({ renderMarketEditor }: { renderMark
         </div>
       )}
 
+      {renderCatalog ? renderCatalog({ items, loading, error, actions: {
+        edit: openEdit, price: openPriceModal, create: openCreate,
+        import: () => { setImportOpen(true); setImportResult(null); setImportError(null) }, export: () => {
+          const url = URL.createObjectURL(new Blob([exportGroceryCsv(items)], { type: 'text/csv;charset=utf-8' }))
+          const link = document.createElement('a'); link.href = url; link.download = 'ingredientes.csv'; link.click(); URL.revokeObjectURL(url)
+        },
+        reload: () => { void fetchItems() },
+      } }) : <>
       {/* Cards de métricas */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
@@ -699,6 +721,8 @@ export default function GroceryPriceManager({ renderMarketEditor }: { renderMark
           })}
         </div>
       )}
+
+      </>}
 
       {/* Modal de preço manual */}
       {priceItem && (
