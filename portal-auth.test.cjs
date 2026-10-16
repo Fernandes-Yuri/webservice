@@ -971,13 +971,13 @@ test('gerador divide a coleta em lotes aceitos pelo importador',()=>{
   assert.equal(total,401)
 })
 
-test('card usa somente o nome editado do alimento, preservando o identificador do ingrediente', () => {
+test('card usa o nome canônico do ingrediente vinculado, preservando o identificador', () => {
   const { buildCatalog } = load('src/lib/grocery-catalog.ts', {})
   const ingredient = { slug:'abacate-manteiga', name:'Abacate Manteiga', group:'Frutas', active:true }
   const card = { id:'avocado430', name:'Abacate', linked_ingredient_slug:'abacate-manteiga', active:true }
   const entries = buildCatalog([ingredient],[card])
   assert.equal(entries.length,1)
-  assert.equal(entries[0].name,'Abacate')
+  assert.equal(entries[0].name,'Abacate Manteiga')
   assert.equal(entries[0].ingredient.slug,'abacate-manteiga')
   assert.equal(entries[0].cards[0].id,'avocado430')
   assert.equal(buildCatalog([ingredient],[])[0].name,'Abacate Manteiga')
