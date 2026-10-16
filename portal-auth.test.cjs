@@ -544,7 +544,7 @@ test('central valida operações e preserva embalagem, imagem e cotações no pr
     assert.equal((await route.groceryRetailRoute(make(body), 'save')).status, 422)
   }
   assert.equal(calls.length, 0)
-  const body = { kind: 'card', payload: { id: 'manteiga-200g', package_net_value: 200, package_unit: 'g', image_url: 'https://example.org/image.png' } }
+  const body = { kind: 'card_with_ingredient', payload: { card: { id: 'manteiga-200g', linked_ingredient_slug: 'manteiga' }, ingredient: { slug: 'manteiga', changes: { minimum: 100, step: 50 } } } }
   const response = await route.groceryRetailRoute(make(body), 'save')
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('Cache-Control'), 'no-store')
