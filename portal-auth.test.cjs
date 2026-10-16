@@ -707,3 +707,15 @@ test('gateway usa rotas fixas para publicar, retirar e consultar histórico', as
   assert.equal(calls[1].init.method, 'POST')
   assert.equal(calls[2].init.method, 'PUT')
 })
+
+test('ofertas por embalagem são comparáveis por kg, litro e unidade', () => {
+  const { ingredientUnitPrice } = load('src/lib/grocery-ingredient-prices.ts', {})
+  assert.equal(ingredientUnitPrice('8', { package_net_value: '500', package_unit: 'g' }), 16)
+  assert.equal(ingredientUnitPrice(8, { package_net_value: 500, package_unit: 'ml' }), 16)
+  assert.equal(ingredientUnitPrice(12, { package_net_value: 6, package_unit: 'un' }), 2)
+  assert.equal(ingredientUnitPrice(24.90, { package_net_value: 5000, package_unit: 'g' }), 4.98)
+  for (const size of [0, -1, 'inválido']) {
+    assert.equal(ingredientUnitPrice(8, { package_net_value: size, package_unit: 'g' }), null)
+  }
+  assert.equal(ingredientUnitPrice('inválido', { package_net_value: 500, package_unit: 'g' }), null)
+})

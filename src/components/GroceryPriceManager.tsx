@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -75,7 +75,7 @@ const EMPTY_FORM = {
   group: '',
 }
 
-export default function GroceryPriceManager() {
+export default function GroceryPriceManager({ renderMarketEditor }: { renderMarketEditor?: (item: GroceryIngredient) => ReactNode }) {
   const [importMode, setImportMode] = useState<'prices' | 'metadata'>('prices')
   const [items, setItems] = useState<GroceryIngredient[]>([])
   const [loading, setLoading] = useState(true)
@@ -693,6 +693,7 @@ export default function GroceryPriceManager() {
                     Excluir
                   </button>
                 </div>
+                {renderMarketEditor?.(item)}
               </article>
             )
           })}
