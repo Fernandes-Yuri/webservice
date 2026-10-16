@@ -4,7 +4,10 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import Image from 'next/image'
 import { ExternalLink, Plus, RefreshCw, Search } from 'lucide-react'
 import GroceryPriceManager from './GroceryPriceManager'
-import GroceryEditorialWorkspace from './GroceryEditorialWorkspace'
+import GroceryEditorialWorkspace, { ResearchForm, type Save } from './GroceryEditorialWorkspace'
+import type { EditionSnapshot } from '@/lib/grocery-editorial'
+import type { GroceryIngredient } from '@/lib/gateway'
+import { ingredientUnitPrice } from '@/lib/grocery-ingredient-prices'
 import type { RetailCard, RetailMarket, RetailMutation, RetailSnapshot } from '@/lib/grocery-retail'
 
 const money = (value: number | string) => Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -33,7 +36,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 }
 
 export default function GroceryRetailManager() {
-  const [tab, setTab] = useState<'weekly' | 'cards' | 'markets' | 'ingredients'>('weekly')
+  const [tab, setTab] = useState<'weekly' | 'cards' | 'markets' | 'ingredients'>('ingredients')
   const [snapshot, setSnapshot] = useState<RetailSnapshot>({ cards: [], markets: [], ingredients: [] })
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -42,6 +45,7 @@ export default function GroceryRetailManager() {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('active')
+  const [ingredientDraft, setIngredientDraft] = useState<GroceryIngredient | null>(null)
   const [cardEditor, setCardEditor] = useState<RetailCard | 'new' | null>(null)
   const [marketEditor, setMarketEditor] = useState<RetailMarket | 'new' | null>(null)
 
@@ -60,7 +64,7 @@ export default function GroceryRetailManager() {
     setBusy(true); setError(''); setNotice('')
     try {
       await request('/api/admin/grocery-retail', 'PUT', mutation)
-      setNotice('Catálogo base atualizado. Continue a pesquisa e a montagem dos packs na edição semanal.')
+      setNotice('Base atualizada. Os preços por supermercado são editados nos cards dos ingredientes.')
       await reload()
       return true
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao salvar.'); return false }
@@ -81,32 +85,38 @@ export default function GroceryRetailManager() {
   return <section className="space-y-5 text-slate-900">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-xl font-bold">Central da lista de compras</h2>
-        <p className="mt-1 max-w-3xl text-sm text-slate-600">Organize sua edição semanal, pesquise preços e monte packs por supermercado. O catálogo de produtos e mercados fica disponível como base reutilizável.</p></div>
+        <p className="mt-1 max-w-3xl text-sm text-slate-600">Edite os ingredientes da sua base, registre preços nos supermercados cadastrados e compare os packs da semana.</p></div>
       <button className={buttonClass} disabled={loading || busy} onClick={() => void reload().catch(() => {})}><RefreshCw size={16} className={loading ? 'animate-spin' : ''} />Atualizar</button>
     </header>
     <nav aria-label="Gestão da lista de compras" className="flex flex-wrap gap-2">
-      {([['weekly', 'Edição semanal'], ['cards', 'Catálogo de produtos'], ['markets', 'Supermercados'], ['ingredients', 'Ingredientes e preços de referência']] as const).map(([key, label]) =>
-        <button key={key} onClick={() => setTab(key)} className={`${buttonClass} ${tab === key ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'bg-white'}`} aria-pressed={tab === key}>{label}</button>)}
+      {([['ingredients', 'Ingredientes e preços de referência'], ['markets', 'Supermercados']] as const).map(([key, label]) =>
+        <button key={key} onClick={() => setTab(key)} className={`${buttonClass} ${(key === 'ingredients' ? tab !== 'markets' : tab === key) ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'bg-white'}`} aria-pressed={key === 'ingredients' ? tab !== 'markets' : tab === key}>{label}</button>)}
     </nav>
     {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
     {loading && <p role="status" className="text-sm text-slate-500">Carregando catálogo...</p>}
 
-    <div hidden={tab !== 'weekly'}><GroceryEditorialWorkspace catalog={snapshot} onCatalog={() => setTab('cards')} onMarkets={() => setTab('markets')} /></div>
+    {tab !== 'markets' && <nav aria-label="Ferramentas dos ingredientes" className="flex flex-wrap gap-2">
+      <button className={buttonClass} aria-pressed={tab !== 'cards'} onClick={() => setTab('ingredients')}>Ingredientes, preços e packs da semana</button>
+      <button className={buttonClass} aria-pressed={tab === 'cards'} onClick={() => setTab('cards')}>Embalagens e produtos vinculados</button>
+    </nav>}
+    <div hidden={tab === 'markets' || tab === 'cards'}><GroceryEditorialWorkspace catalog={snapshot} onCatalog={() => setTab('cards')} onMarkets={() => setTab('markets')}
+      renderResearch={(edition, locked, saveQuote) => <GroceryPriceManager renderMarketEditor={item => <IngredientMarkets key={`${item.slug}:${edition?.edition.id || 'none'}`} item={item} catalog={snapshot} edition={edition} busy={locked} save={saveQuote} onCatalog={() => { setSearch(''); setIngredientDraft(item); setCardEditor(snapshot.cards.find(c => c.linked_ingredient_slug === item.slug) || 'new'); setTab('cards') }} />} />}
+    /></div>
     {tab === 'cards' && <>
       <div className="flex flex-wrap gap-3">
         <label className="relative flex-1"><Search size={16} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Buscar produtos" className={inputClass + ' mt-0 pl-10'} value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar produto" /></label>
         <select aria-label="Categoria" className={inputClass + ' mt-0 w-auto'} value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas as categorias</option>{[...new Set(snapshot.cards.map(c => c.category))].map(c => <option key={c}>{c}</option>)}</select>
         <select aria-label="Situação" className={inputClass + ' mt-0 w-auto'} value={status} onChange={e => setStatus(e.target.value)}><option value="all">Ativos e inativos</option><option value="active">Disponíveis no catálogo</option><option value="inactive">Inativos</option></select>
-        <button className={primaryClass} disabled={busy || loading} onClick={() => { setCardEditor('new'); setError('') }}><Plus size={16} />Novo produto</button>
+        <button className={primaryClass} disabled={busy || loading} onClick={() => { setIngredientDraft(null); setCardEditor('new'); setError('') }}><Plus size={16} />Novo produto</button>
       </div>
       {cardEditor && <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex items-center justify-between gap-3"><h3 className="text-lg font-bold">{cardEditor === 'new' ? 'Novo produto da vitrine' : `Editar ${cardEditor.name}`}</h3><button disabled={busy} className={buttonClass} onClick={() => setCardEditor(null)}>Fechar edição</button></div>
-        <CardForm key={cardEditor === 'new' ? 'new' : cardEditor.id} card={cardEditor === 'new' ? undefined : cardEditor} ingredients={snapshot.ingredients} busy={busy} onSave={async payload => {
+        <CardForm key={cardEditor === 'new' ? `new:${ingredientDraft?.slug || ''}` : cardEditor.id} card={cardEditor === 'new' ? undefined : cardEditor} ingredient={ingredientDraft} ingredients={snapshot.ingredients} busy={busy} onSave={async payload => {
           if (await save({ kind: 'card', payload })) setCardEditor({ ...payload, markets: [] } as unknown as RetailCard)
         }} />
         <div className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">As pesquisas de preços por mercado são organizadas por edição semanal.
-          <button className={buttonClass + ' ml-2'} onClick={() => setTab('weekly')}>Abrir bancada semanal</button>
+          <button className={buttonClass + ' ml-2'} onClick={() => setTab('ingredients')}>Abrir bancada semanal</button>
         </div>
       </div>}
       {!visibleCards.length && !loading && <p className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">Nenhum produto encontrado. Cadastre o primeiro produto com sua embalagem comercial.</p>}
@@ -131,16 +141,15 @@ export default function GroceryRetailManager() {
       {!snapshot.markets.length && !loading && <p className="text-sm text-slate-500">Cadastre os supermercados para começar a cotar.</p>}
     </div>}
 
-    {tab === 'ingredients' && <GroceryPriceManager />}
   </section>
 }
 
 type CardDraft = Omit<RetailCard, 'markets' | 'package_net_value' | 'kcal_per_package' | 'carbs_g' | 'protein_g' | 'fat_g' | 'price_avg'> & {
   package_net_value: string; kcal_per_package: string; carbs_g: string; protein_g: string; fat_g: string; price_avg: string
 }
-function CardForm({ card, ingredients, busy, onSave }: { card?: RetailCard; ingredients: RetailSnapshot['ingredients']; busy: boolean; onSave: (payload: Record<string, unknown>) => Promise<void> }) {
+function CardForm({ card, ingredient, ingredients, busy, onSave }: { card?: RetailCard; ingredient?: GroceryIngredient | null; ingredients: RetailSnapshot['ingredients']; busy: boolean; onSave: (payload: Record<string, unknown>) => Promise<void> }) {
   const [form, setForm] = useState<CardDraft>(() => card ? { ...card, package_net_value: String(card.package_net_value), kcal_per_package: String(card.kcal_per_package), carbs_g: String(card.carbs_g), protein_g: String(card.protein_g), fat_g: String(card.fat_g), price_avg: String(card.price_avg) } : {
-    id: `produto-${crypto.randomUUID()}`, name: '', category: '', image_url: '', package_display: '', package_net_value: '', package_unit: 'g', kcal_per_package: '', carbs_g: '0', protein_g: '0', fat_g: '0', price_avg: '', linked_ingredient_slug: null, clinical_tags: [], active: true,
+    id: `produto-${crypto.randomUUID()}`, name: ingredient?.name || '', category: ingredient?.group || '', image_url: '', package_display: '', package_net_value: ingredient ? (ingredient.unit === 'un' ? '1' : '1000') : '', package_unit: ingredient?.unit === 'L' ? 'ml' : ingredient?.unit === 'un' ? 'un' : 'g', kcal_per_package: '', carbs_g: '0', protein_g: '0', fat_g: '0', price_avg: ingredient?.price_avg ? String(ingredient.price_avg) : '', linked_ingredient_slug: ingredient?.slug || null, clinical_tags: [], active: true,
   })
   const numericFields = ['package_net_value', 'kcal_per_package', 'carbs_g', 'protein_g', 'fat_g', 'price_avg'] as const
   async function submit(e: FormEvent) {
@@ -178,3 +187,42 @@ function MarketForm({ market, busy, onClose, onSave }: { market?: RetailMarket; 
   </form>
 }
 
+
+function IngredientMarkets({ item, catalog, edition, busy, save, onCatalog }: {
+  item: GroceryIngredient; catalog: RetailSnapshot; edition: EditionSnapshot | null; busy: boolean; save: Save; onCatalog: () => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [selected, setSelected] = useState<{ card: RetailCard; market: RetailMarket } | null>(null)
+  const cards = catalog.cards.filter(c => c.linked_ingredient_slug === item.slug && c.active)
+  const markets = catalog.markets.filter(m => m.active)
+  const quotes = edition?.quotes.filter(q => cards.some(c => c.id === q.card_id) && markets.some(m => m.id === q.market_id)) || []
+  const confirmed = quotes.filter(q => q.confirmed).length
+  const missing = cards.length * markets.length - quotes.length
+  const quote = selected ? quotes.find(q => q.card_id === selected.card.id && q.market_id === selected.market.id) : undefined
+  return <div className="mt-3 border-t border-slate-100 pt-3">
+    <button type="button" className={buttonClass + ' w-full'} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Editar preços por supermercado</button>
+    <p className="mt-2 text-xs text-slate-500">{!edition ? 'Selecione uma edição para pesquisar preços.' : !cards.length ? 'Sem embalagem vinculada' : `${confirmed} preço(s) conferido(s) • ${quotes.length - confirmed} a conferir • ${missing} sem pesquisa`}</p>
+    {expanded && <div className="mt-3 space-y-3">
+      <p className="text-xs text-slate-600">O preço de referência acima é separado das ofertas pesquisadas por mercado.</p>
+      {!cards.length && <p className="text-sm text-amber-800">Cadastre uma embalagem e vincule este ingrediente para cotar e usar nos packs.</p>}
+      <button className={buttonClass} onClick={onCatalog}>Gerenciar embalagens deste ingrediente</button>
+      {!markets.length && <p className="text-sm text-amber-800">Cadastre um supermercado ativo na aba Supermercados.</p>}
+      {cards.map(card => <div key={card.id} className="space-y-2 rounded-xl bg-slate-50 p-3">
+        <p className="text-sm font-semibold">{card.name} • {card.package_display}</p>
+        {markets.map(market => {
+          const price = quotes.find(q => q.card_id === card.id && q.market_id === market.id)
+          const normalized = price ? ingredientUnitPrice(price.price, card) : null
+          return <button key={market.id} disabled={busy || !edition} className={buttonClass + ' w-full flex-col items-start bg-white text-left'} onClick={() => setSelected({ card, market })}>
+            <span>{market.name} • {price ? money(price.price) : 'Registrar preço'}</span>
+            {price && <span className="text-xs font-normal">{price.confirmed ? 'Conferido' : 'A conferir'} • {new Date(price.researched_at).toLocaleDateString('pt-BR')}{normalized !== null ? ` • ${money(normalized)}/${card.package_unit === 'g' ? 'kg' : card.package_unit === 'ml' ? 'L' : 'un'}` : ''}</span>}
+          </button>
+        })}
+      </div>)}
+    </div>}
+    {selected && edition && <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true" aria-label={`Preço de ${selected.card.name} em ${selected.market.name}`} onKeyDown={e => { if (e.key === 'Escape' && !busy) setSelected(null) }}>
+      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white">
+        <ResearchForm key={`${edition.edition.id}:${selected.card.id}:${selected.market.id}`} card={selected.card} market={selected.market} quote={quote} busy={busy} save={save} onClose={() => setSelected(null)} />
+      </div>
+    </div>}
+  </div>
+}

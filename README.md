@@ -159,3 +159,17 @@ O portal não possui conexão PostgreSQL. Exclusão de dados, bloqueios e leitur
 Antes de publicar, configure `PORTAL_TRUSTED_IP_HEADER` com o header sobrescrito pelo proxy (`cf-connecting-ip`, `x-forwarded-for` ou `x-real-ip`) e `PORTAL_PROXY_PROOF` com um segredo de pelo menos 32 caracteres. O proxy deve remover valores enviados pelo cliente e injetar `x-portal-proxy-proof`; restrinja a origem para impedir contorno do proxy. Sem prova válida, o IP é `unknown`, e os limites locais continuam ativos sem criar bans para um IP inventado. Esses valores pertencem somente ao ambiente do servidor e ao proxy.
 
 Publique primeiro os contratos e migrações correspondentes do gateway. A exclusão pode retornar `202` com `storageCleanupPending=true`: os registros foram excluídos, mas o expurgo de arquivos ainda será repetido pelo gateway. Bloqueios aceitam prazo de 1 a 43.200 minutos; bloqueios permanentes não são aceitos por esse contrato.
+
+### Pesquisa integrada nos ingredientes
+
+A lista de compras abre em **Ingredientes e preços de referência**. Selecione ou crie
+uma edição e use **Editar preços por supermercado** no card do ingrediente. As ofertas
+são registradas por embalagem, mercado ativo cadastrado e edição; alimentam os packs e
+sua comparação já existente. O preço geral de referência permanece identificado e separado
+das ofertas. **Embalagens e produtos vinculados** permite reaproveitar produtos existentes
+ou criar uma embalagem com o ingrediente já selecionado. Produtos antigos sem vínculo
+continuam acessíveis nessa ferramenta para associação manual, sem associação por nome.
+
+Durante a homologação, o encerramento por dez minutos de inatividade fica suspenso.
+Para reativá-lo, defina `NEXT_PUBLIC_ADMIN_IDLE_LOGOUT=true` e gere um novo build.
+A duração normal da sessão e o logout manual continuam em vigor.

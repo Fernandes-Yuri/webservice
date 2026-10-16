@@ -42,8 +42,8 @@ export default function ProtectedLayout({
 
   return (
     <div className="flex min-h-screen bg-[#F5F8F7]">
-      {/* Rastreamento global de inatividade e auto-logout (10 min) */}
-      <InactivityTracker />
+      {/* Suspenso durante a homologação. Reativar com NEXT_PUBLIC_ADMIN_IDLE_LOGOUT=true. */}
+      {process.env.NEXT_PUBLIC_ADMIN_IDLE_LOGOUT === 'true' && <InactivityTracker />}
 
       {/* Overlay backdrop (mobile only) */}
       {sidebarOpen && (
