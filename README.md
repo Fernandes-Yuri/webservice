@@ -203,7 +203,9 @@ e exportação. Para arquivos maiores, divida em lotes de até 200 linhas manten
 
 - Catálogo: uma linha por `produto_id` e embalagem. Inclui ingrediente vinculado opcional,
   nome, categoria, imagem HTTPS, apresentação e conteúdo da embalagem (g/ml/un), valores
-  nutricionais da embalagem inteira, referência de preço e situação. Novos produtos exigem
+  nutricionais da embalagem inteira, referência de preço e situação. A coluna fibras_g é
+  opcional: vazio preserva o dado existente; zero é um valor informado. Baixe o cabeçalho
+  atualizado antes de importar. Novos produtos exigem
   os dados completos; a criação não atribui revisões clínicas. Revisões clínicas existentes
   são preservadas e não são editadas pelo CSV. Ingredientes pendentes permanecem na base
   e podem ser vinculados usando seu `ingrediente_slug`; não viram produtos presumidos.
@@ -291,3 +293,7 @@ embalagens antes de excluir; produtos, ofertas e packs não são removidos em ca
 Contribuições de usuários também impedem exclusão, conforme a regra já existente no
 Gateway. O botão aparece nos ingredientes; produtos sem ingrediente mantêm a ação de
 retirada/reativação do catálogo dentro da edição.
+
+O alimento tem um nome compartilhado entre o ingrediente e suas embalagens vinculadas.
+Editar o nome atualiza os registros no banco; os cards mostram um único título.
+A ficha inclui Fibras alimentares (g) para a embalagem inteira, com vazio distinto de zero.

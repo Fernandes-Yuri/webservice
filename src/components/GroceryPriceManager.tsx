@@ -73,7 +73,7 @@ const EMPTY_FORM = {
 }
 
 export type IngredientCatalogActions = {
-  edit: (item: GroceryIngredient) => void
+  edit: (item: GroceryIngredient, displayName?: string) => void
   price: (item: GroceryIngredient) => void
   create: () => void
   remove: (item: GroceryIngredient, restriction?: string) => void
@@ -82,7 +82,8 @@ export type IngredientCatalogActions = {
 export type IngredientCatalogView = {
   items: GroceryIngredient[]; loading: boolean; error: string | null; actions: IngredientCatalogActions
 }
-export default function GroceryPriceManager({ renderMarketEditor, renderCatalog, onDeleted }: {
+export default function GroceryPriceManager({ renderMarketEditor, renderCatalog, onDeleted, onSaved }: {
+  onSaved?: () => Promise<void>
   onDeleted?: () => Promise<void>
   renderMarketEditor?: (item: GroceryIngredient) => ReactNode
   renderCatalog?: (view: IngredientCatalogView) => ReactNode
@@ -250,10 +251,10 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
     setFormOpen(true)
   }
 
-  const openEdit = (item: GroceryIngredient) => {
+  const openEdit = (item: GroceryIngredient, displayName?: string) => {
     setFormItem(item)
     setForm({
-      name: item.name,
+      name: displayName || item.name,
       unit: item.unit,
       aliases: '',
       grams_per_unit: item.grams_per_unit == null ? '' : String(item.grams_per_unit),
@@ -307,6 +308,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
       }
       setFormOpen(false)
       await fetchItems()
+      await onSaved?.()
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'Erro ao salvar ingrediente')
     } finally {
