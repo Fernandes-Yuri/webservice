@@ -4,6 +4,7 @@ import type { EditionQuote, EditionSnapshot } from './grocery-editorial'
 export type TransferKind = 'catalog' | 'offers'
 export const TRANSFER_LIMIT = 200
 export const TRANSFER_BYTES = 1024 * 1024
+const DEFAULT_CLINICAL_TAGS = ['isDiabetesSafe', 'isHypertensionSafe']
 export const CATALOG_COLUMNS = ['versao_modelo', 'produto_id', 'ingrediente_slug', 'nome', 'categoria', 'imagem_url', 'embalagem', 'conteudo_embalagem', 'unidade_embalagem', 'kcal_embalagem', 'carboidratos_g', 'proteinas_g', 'gorduras_g', 'fibras_g', 'preco_referencia', 'ativo']
 export const OFFER_COLUMNS = ['versao_modelo', 'semana_id', 'produto_id', 'mercado_id', 'url_compra', 'preco', 'pesquisado_em', 'confirmado', 'condicoes', 'quantidade_minima', 'exige_clube']
 export type TransferRow = { line: number; key: string; name: string; action: 'create' | 'update' | 'unchanged'; payload: Record<string, unknown>; before: Record<string, unknown> | null; changes: string[] }
@@ -112,6 +113,8 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
             else if (column === 'ativo') payload[field] = boolean(values[column], column)
             else payload[field] = values[column]
           }
+          // Every item in this curated catalog is intended for both condition-specific storefronts.
+          payload.clinical_tags = DEFAULT_CLINICAL_TAGS
           for (const [field, label, max] of [['name','nome',200],['category','categoria',100],['image_url','imagem_url',4000],['package_display','embalagem',100],['package_unit','unidade_embalagem',2]] as const) textRequired(payload, field, label, max)
           for (const [column, field] of Object.entries(numericFields)) if (field !== 'fiber_g' && payload[field] === undefined) throw new Error(`${column}: obrigatório para um produto novo.`)
           if (typeof payload.active !== 'boolean') throw new Error('ativo: obrigatório para um produto novo (sim/nao).')
