@@ -76,12 +76,14 @@ export type IngredientCatalogActions = {
   edit: (item: GroceryIngredient) => void
   price: (item: GroceryIngredient) => void
   create: () => void
+  remove: (item: GroceryIngredient, restriction?: string) => void
   reload: () => void
 }
 export type IngredientCatalogView = {
   items: GroceryIngredient[]; loading: boolean; error: string | null; actions: IngredientCatalogActions
 }
-export default function GroceryPriceManager({ renderMarketEditor, renderCatalog }: {
+export default function GroceryPriceManager({ renderMarketEditor, renderCatalog, onDeleted }: {
+  onDeleted?: () => Promise<void>
   renderMarketEditor?: (item: GroceryIngredient) => ReactNode
   renderCatalog?: (view: IngredientCatalogView) => ReactNode
 }) {
@@ -111,6 +113,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
 
   // Exclusão
   const [deleteItem, setDeleteItem] = useState<GroceryIngredient | null>(null)
+  const [deleteRestriction, setDeleteRestriction] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -327,8 +330,16 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
     }
   }
 
+  const openDelete = (item: GroceryIngredient, restriction?: string) => {
+    setDeleteItem(item)
+    setDeleteError(null)
+    setDeleteRestriction(restriction || (item.contributions_total > 0
+      ? 'Este alimento tem ' + item.contributions_total + ' contribuição(ões) de usuários. Desative-o para preservar o histórico.'
+      : null))
+  }
+
   const handleDelete = async () => {
-    if (!deleteItem) return
+    if (!deleteItem || deleteRestriction) return
     setDeleting(true)
     setDeleteError(null)
     try {
@@ -343,6 +354,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
       flash(`"${deleteItem.name}" excluído do catálogo.`)
       setDeleteItem(null)
       await fetchItems()
+      await onDeleted?.()
     } catch (err: unknown) {
       setDeleteError(err instanceof Error ? err.message : 'Erro ao excluir')
     } finally {
@@ -405,7 +417,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
       )}
 
       {renderCatalog ? renderCatalog({ items, loading, error, actions: {
-        edit: openEdit, price: openPriceModal, create: openCreate,
+        edit: openEdit, price: openPriceModal, create: openCreate, remove: openDelete,
         reload: () => { void fetchItems() },
       } }) : <>
       {/* Cards de métricas */}
@@ -633,7 +645,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
                     {item.active ? 'Desativar' : 'Ativar'}
                   </button>
                   <button
-                    onClick={() => { setDeleteItem(item); setDeleteError(null) }}
+                    onClick={() => openDelete(item)}
                     disabled={item.contributions_total > 0}
                     title={item.contributions_total > 0
                       ? `Bloqueado: ${item.contributions_total} contribuição(ões) de usuários. Desative em vez de excluir.`
@@ -910,16 +922,17 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
 
       {/* Modal de confirmação de exclusão */}
       {deleteItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+        <div role="dialog" aria-modal="true" aria-labelledby="delete-food-title" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <h3 className="text-base font-bold text-slate-950">Excluir alimento</h3>
+            <h3 id="delete-food-title" className="text-base font-bold text-slate-950">Excluir alimento</h3>
             <p className="mt-2 text-sm text-slate-600">
               Vai remover <span className="font-bold text-slate-900">{deleteItem.name}</span> do catálogo e da lista de compras.
               Esta ação não pode ser desfeita.
             </p>
+            {deleteRestriction && <p role="alert" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{deleteRestriction}</p>}
             {deleteError && (
               <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-                <p>{deleteError}</p>
+                <p role="alert">{deleteError}</p>
                 {deleteItem.active && <button
                   onClick={() => { setDeleteItem(null); void handleToggleActive(deleteItem) }}
                   className="mt-2 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
@@ -933,7 +946,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog 
                 className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
                 Cancelar
               </button>
-              <button onClick={() => { void handleDelete() }} disabled={deleting}
+              <button onClick={() => { void handleDelete() }} disabled={deleting || !!deleteRestriction}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-700 disabled:opacity-50">
                 {deleting ? (<><RefreshCw size={14} className="animate-spin" /> Excluindo...</>) : 'Excluir'}
               </button>
