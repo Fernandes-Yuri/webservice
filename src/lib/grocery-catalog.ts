@@ -3,7 +3,7 @@ import type { EditionQuote } from './grocery-editorial'
 import type { RetailCard, RetailMarket } from './grocery-retail'
 
 export type CatalogEntry = {
-  key: string; name: string; category: string; active: boolean
+  key: string; name: string; category: string; active: boolean; updatedAt: string | null
   ingredient: GroceryIngredient | null; cards: RetailCard[]
 }
 
@@ -17,17 +17,24 @@ export function buildCatalog(ingredients: GroceryIngredient[], cards: RetailCard
       group.push(card); grouped.set(card.linked_ingredient_slug, group)
     }
   }
-  return [
+  const entries = [
     ...ingredients.map(ingredient => {
       const products = grouped.get(ingredient.slug) || []
       return { key: 'ingredient:' + ingredient.slug, name: ingredient.name,
         category: ingredient.group || 'Sem categoria', active: ingredient.active,
+        updatedAt: [ingredient.updated_at, ...products.map(card => card.updated_at)].filter((value): value is string => !!value).sort().at(-1) || null,
         ingredient, cards: products }
     }),
     ...cards.filter(card => !card.linked_ingredient_slug || !slugs.has(card.linked_ingredient_slug))
       .map(card => ({ key: `product:${card.id}`, name: card.name, category: card.category,
-        active: card.active, ingredient: null, cards: [card] })),
+        active: card.active, updatedAt: card.updated_at || null, ingredient: null, cards: [card] })),
   ]
+  return entries.sort((a, b) => {
+    const aTime = a.updatedAt ? Date.parse(a.updatedAt) : 0
+    const bTime = b.updatedAt ? Date.parse(b.updatedAt) : 0
+    return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0)
+      || a.name.localeCompare(b.name, 'pt-BR')
+  })
 }
 
 export function packageLabel(card: Pick<RetailCard, 'package_net_value' | 'package_unit'>): string {

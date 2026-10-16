@@ -689,6 +689,18 @@ test('catálogo reúne a base e os produtos sem duplicar vínculos nem inferir p
   assert.equal(result.flatMap(e => e.cards).length, cards.length)
 })
 
+test('catálogo ordena do cadastro mais antigo ao recém atualizado', () => {
+  const { buildCatalog } = load('src/lib/grocery-catalog.ts', {})
+  const entries = buildCatalog([
+    { slug: 'arroz', name: 'Arroz', group: 'Grãos', active: true, updated_at: '2026-01-03T00:00:00Z' },
+    { slug: 'feijao', name: 'Feijão', group: 'Grãos', active: true, updated_at: '2026-01-01T00:00:00Z' },
+  ], [
+    { id: 'arroz-1', name: 'Arroz 1kg', linked_ingredient_slug: 'arroz', active: true, updated_at: '2026-01-05T00:00:00Z' },
+    { id: 'feijao-1', name: 'Feijão 1kg', linked_ingredient_slug: 'feijao', active: true, updated_at: '2026-01-02T00:00:00Z' },
+  ])
+  assert.deepEqual(Array.from(entries, entry => entry.name), ['Feijão', 'Arroz'])
+})
+
 test('embalagens têm quantidade e unidade explícitas inclusive para cadastros antigos', () => {
   const { packageLabel } = load('src/lib/grocery-catalog.ts', {})
   assert.equal(packageLabel({ package_net_value: '1000', package_unit: 'g' }), '1 kg')
@@ -725,7 +737,7 @@ test('ofertas conservam preço e URL por mercado sem substituir embalagem semana
 })
 
 function transferFixture() {
-  const card = { id:'rice1', name:'Arroz "Tipo 1"; cru', category:'Grãos', image_url:'https://example.test/arroz.jpg', package_display:'Pacote 1 kg', package_net_value:'1000.00', package_unit:'g', kcal_per_package:'3580', carbs_g:'780', protein_g:'70', fat_g:'10', price_avg:'4.29', linked_ingredient_slug:'arroz', clinical_tags:['isDiabetesSafe'], active:true, markets:[] }
+  const card = { id:'rice1', name:'Arroz "Tipo 1"; cru', category:'Grãos', image_url:'https://example.test/arroz.jpg', package_display:'Pacote 1 kg', package_net_value:'1000.00', package_unit:'g', kcal_per_package:'3580', carbs_g:'780', protein_g:'70', fat_g:'10', price_avg:'4.29', linked_ingredient_slug:'arroz', clinical_tags:['isDiabetesSafe','isHypertensionSafe'], active:true, markets:[] }
   const market = { id:'market1', name:'Mercado A', active:true }
   const catalog = { cards:[card], markets:[market,{id:'market2',name:'Mercado B',active:true}], ingredients:[{slug:'arroz',name:'Arroz',unit:'kg'}] }
   const quote = {card_id:'rice1',market_id:'market1',price:'4.29',product_store_url:'https://example.test/rice1',researched_at:'2020-01-01T12:00:00Z',confirmed:true,conditions:'Clube; "promoção"\nAté sexta',minimum_quantity:1,membership_required:false}
@@ -756,14 +768,14 @@ test('CSV preserva células vazias e exige dados completos para produto novo', (
   assert.equal(plan.rows[0].payload.name,'Arroz alterado')
   assert.equal(plan.rows[0].payload.kcal_per_package,3580)
   assert.equal(plan.rows[0].payload.linked_ingredient_slug,'arroz')
-  assert.equal(plan.rows[0].payload.clinical_tags[0],'isDiabetesSafe')
+  assert.equal(JSON.stringify(plan.rows[0].payload.clinical_tags),JSON.stringify(['isDiabetesSafe','isHypertensionSafe']))
   const missing=lib.planTransfer('catalog',partial.replace('rice1','novo'),catalog,null)
   assert.equal(missing.errors.length,1)
   const csv=lib.exportCatalog([{...catalog.cards[0],id:'novo',clinical_tags:[]}])
   const created=lib.planTransfer('catalog',csv,catalog,null)
   assert.equal(created.errors.length,0)
   assert.equal(created.rows[0].action,'create')
-  assert.equal(created.rows[0].payload.clinical_tags.length,0)
+  assert.equal(JSON.stringify(created.rows[0].payload.clinical_tags),JSON.stringify(['isDiabetesSafe','isHypertensionSafe']))
 })
 
 test('CSV rejeita formato antigo, coluna desconhecida, duplicata, unidade incompatível e aspas abertas', () => {
