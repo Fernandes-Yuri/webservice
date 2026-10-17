@@ -36,6 +36,10 @@ export function writeCsv(columns: string[], rows: Record<string, unknown>[]): st
 export function exportCatalog(cards: RetailCard[]): string {
   return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name, categoria: c.category, imagem_url: c.image_url, embalagem: c.package_display, conteudo_embalagem: Number(c.package_net_value), unidade_embalagem: c.package_unit, nutrientes_json: JSON.stringify(normalizedFacts(c)), ativo: c.active ? 'sim' : 'nao' })))
 }
+/** Existing products and names prefilled; editable catalog fields are left blank. */
+export function exportCatalogForCompletion(cards: RetailCard[]): string {
+  return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, nome: c.name })))
+}
 export function exportOffers(snapshot: EditionSnapshot): string {
   return writeCsv(OFFER_COLUMNS, snapshot.quotes.map(q => ({ versao_modelo: '1', semana_id: snapshot.edition.id, produto_id: q.card_id, mercado_id: q.market_id, url_compra: q.product_store_url, preco: Number(q.price), pesquisado_em: q.researched_at, confirmado: q.confirmed ? 'sim' : 'nao', condicoes: q.conditions, quantidade_minima: q.minimum_quantity, exige_clube: q.membership_required ? 'sim' : 'nao' })))
 }
