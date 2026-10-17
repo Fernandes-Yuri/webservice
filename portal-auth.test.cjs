@@ -887,6 +887,20 @@ test('rota CSV exige sessão, prévia revisada e nenhuma linha inválida antes d
   assert.equal(f.writes.length,0)
 })
 
+test('importação CSV renomeia o ingrediente vinculado pelo ID e sincroniza suas embalagens',async()=>{
+  const f=transferRouteFixture()
+  const csv=f.lib.exportCatalog([{...f.card,name:'Arroz Integral'}])
+  const body={kind:'catalog',action:'preview',csv}
+  const preview=await (await f.request(body)).json()
+  const applied=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
+  assert.equal(applied.data.result.status,'complete')
+  assert.equal(f.writes.length,1)
+  assert.equal(f.writes[0].kind,'card_with_ingredient')
+  assert.equal(f.writes[0].payload.card.id,'rice1')
+  assert.equal(f.writes[0].payload.card.name,'Arroz Integral')
+  assert.deepEqual(JSON.parse(JSON.stringify(f.writes[0].payload.ingredient)),{slug:'arroz',changes:{name:'Arroz Integral'}})
+})
+
 test('rota CSV salva ofertas só no rascunho com revisão sequencial e mantém preços distintos',async()=>{
   const f=transferRouteFixture()
   const csv=f.lib.exportOffers({...f.edition,quotes:[{...f.quote,price:5},{...f.quote,market_id:'market2',price:6,product_store_url:'https://b.test/rice'}]})
