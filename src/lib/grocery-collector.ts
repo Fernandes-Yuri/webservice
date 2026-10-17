@@ -4,7 +4,7 @@ import { CATALOG_COLUMNS, OFFER_COLUMNS, TRANSFER_LIMIT, TRANSFER_BYTES } from '
 
 export function collectorKit(catalog: RetailSnapshot, edition: EditionSnapshot) {
   return {
-    versao: 1, semana_id: edition.edition.id, semana: edition.edition.title,
+    versao: 2, semana_id: edition.edition.id, semana: edition.edition.title,
     produtos: catalog.cards.filter(c => c.active).map(c => ({ produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name, embalagem: c.package_display, conteudo_embalagem: Number(c.package_net_value), unidade_embalagem: c.package_unit, imagem_url: c.image_url })),
     mercados: catalog.markets.filter(m => m.active).map(m => ({ mercado_id: m.id, nome: m.name, site: m.website_url })),
     links_conhecidos: edition.quotes.map(q => ({ produto_id: q.card_id, mercado_id: q.market_id, url_compra: q.product_store_url })),
@@ -97,12 +97,12 @@ Dados ficam no localStorage deste site e desta semana. Baixe os arquivos antes d
     },
     imagem(produtoId, url) {
       produto(produtoId);
-      const linha = { versao_modelo: '1', produto_id: produtoId, imagem_url: endereco(url, true) };
+      const linha = { versao_modelo: '2', produto_id: produtoId, imagem_url: endereco(url, true) };
       const salvo = estado(); salvo.imagens = salvo.imagens.filter(l => l.produto_id !== produtoId).concat(linha);
       salvar(salvo); return linha;
     },
     resumo() { const salvo = estado(); return { semana: kit.semana_id, ofertas: salvo.ofertas.length, imagens: salvo.imagens.length, armazenamento: location.origin }; },
-    arquivos() { const salvo = estado(); return lotes(kit.colunas_ofertas, salvo.ofertas, 'ofertas').concat(lotes(kit.colunas_catalogo, salvo.imagens, 'imagens-catalogo')); },
+    arquivos() { const salvo = estado(); const imagens = salvo.imagens.map(l => ({ ...l, versao_modelo: '2' })); return lotes(kit.colunas_ofertas, salvo.ofertas, 'ofertas').concat(lotes(kit.colunas_catalogo, imagens, 'imagens-catalogo')); },
     baixar() {
       const arquivos = api.arquivos();
       for (const arquivo of arquivos) {
