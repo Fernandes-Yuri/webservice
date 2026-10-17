@@ -738,7 +738,7 @@ test('ofertas conservam preço e URL por mercado sem substituir embalagem semana
 })
 
 function transferFixture() {
-  const card = { id:'rice1', name:'Arroz "Tipo 1"; cru', category:'Grãos', image_url:'https://example.test/arroz.jpg', package_display:'Pacote 1 kg', package_net_value:'1000.00', package_unit:'g', kcal_per_package:'3580', carbs_g:'780', protein_g:'70', fat_g:'10', price_avg:'4.29', linked_ingredient_slug:'arroz', clinical_tags:['isDiabetesSafe','isHypertensionSafe'], active:true, markets:[] }
+  const card = { id:'rice1', name:'Arroz "Tipo 1"; cru', category:'Grãos', image_url:'https://example.test/arroz.jpg', package_display:'Pacote 1 kg', package_net_value:'1000.00', package_unit:'g', kcal_per_package:'3580', carbs_g:'780', protein_g:'70', fat_g:'10', price_avg:'4.29', nutrition_facts:[{key:'calories',label:'Calorias',unit:'kcal',value:3580},{key:'carbohydrates',label:'Carboidratos',unit:'g',value:780},{key:'protein',label:'Proteínas',unit:'g',value:70},{key:'fat',label:'Gorduras',unit:'g',value:10},{key:'sodium',label:'Sódio',unit:'mg',value:120}], linked_ingredient_slug:'arroz', clinical_tags:['isDiabetesSafe','isHypertensionSafe'], active:true, markets:[] }
   const market = { id:'market1', name:'Mercado A', active:true }
   const catalog = { cards:[card], markets:[market,{id:'market2',name:'Mercado B',active:true}], ingredients:[{slug:'arroz',name:'Arroz',unit:'kg'}] }
   const quote = {card_id:'rice1',market_id:'market1',price:'4.29',product_store_url:'https://example.test/rice1',researched_at:'2020-01-01T12:00:00Z',confirmed:true,conditions:'Clube; "promoção"\nAté sexta',minimum_quantity:1,membership_required:false}
@@ -755,14 +755,23 @@ test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças n
     assert.equal(plan.rows[0].action,'unchanged')
   }
   const csv=lib.exportCatalog(catalog.cards)
-  assert.ok(csv.includes('"4,29"'))
+  assert.ok(csv.includes('nutrientes_json'))
+  assert.ok(csv.includes('Sódio'))
+  assert.ok(!csv.includes('preco_referencia'))
+  assert.ok(!csv.includes('"4,29"'))
   assert.ok(csv.includes('"Arroz ""Tipo 1""; cru"'))
   assert.ok(!csv.includes('clinical_tags'))
+  const changed=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:JSON.stringify([...catalog.cards[0].nutrition_facts,{key:'potassium',label:'Potássio',unit:'mg',value:250}])}])
+  const imported=lib.planTransfer('catalog',changed,catalog,null)
+  assert.equal(imported.errors.length,0)
+  assert.equal(imported.rows[0].action,'update')
+  assert.equal(imported.rows[0].payload.nutrition_facts.at(-1).label,'Potássio')
+  assert.equal(imported.rows[0].payload.price_avg,'4.29')
 })
 
 test('CSV preserva células vazias e exige dados completos para produto novo', () => {
   const lib=transferLib(),{catalog}=transferFixture()
-  const partial=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'1',produto_id:'rice1',nome:'Arroz alterado'}])
+  const partial=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nome:'Arroz alterado'}])
   const plan=lib.planTransfer('catalog',partial,catalog,null)
   assert.equal(plan.errors.length,0)
   assert.equal(plan.rows[0].action,'update')
@@ -777,15 +786,22 @@ test('CSV preserva células vazias e exige dados completos para produto novo', (
   assert.equal(created.errors.length,0)
   assert.equal(created.rows[0].action,'create')
   assert.equal(JSON.stringify(created.rows[0].payload.clinical_tags),JSON.stringify(['isDiabetesSafe','isHypertensionSafe']))
+  const withoutNutrition={versao_modelo:'2',produto_id:'novo',nome:'Produto novo',categoria:'Mercearia',imagem_url:'https://example.test/novo.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:'1000',unidade_embalagem:'g',nutrientes_json:'',ativo:'sim'}
+  assert.match(lib.planTransfer('catalog',lib.writeCsv(lib.CATALOG_COLUMNS,[withoutNutrition]),catalog,null).errors[0].message,/nutrientes_json/)
+  const clear=lib.planTransfer('catalog',lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[]'}]),catalog,null)
+  assert.equal(clear.errors.length,0)
+  assert.deepEqual(Array.from(clear.rows[0].payload.nutrition_facts),[])
 })
 
 test('CSV rejeita formato antigo, coluna desconhecida, duplicata, unidade incompatível e aspas abertas', () => {
   const lib=transferLib(),{catalog}=transferFixture(), csv=lib.exportCatalog(catalog.cards)
   for (const bad of [
     'slug,price\narroz,4.29', csv.replace('versao_modelo','coluna_ignorada'),
+    csv.replace('"2"','"1"'),
     lib.exportCatalog([catalog.cards[0],catalog.cards[0]]),
     lib.exportCatalog([{...catalog.cards[0],package_unit:'ml'}]),
-    lib.exportCatalog([{...catalog.cards[0],protein_g:-1}]),
+    lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[{"key":"protein","label":"Proteínas","unit":"g","value":-1}]'}]),
+    lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'not-json'}]),
     csv+'"aspas abertas', lib.writeCsv(lib.CATALOG_COLUMNS,[]),
     lib.exportCatalog([{...catalog.cards[0],image_url:'javascript:alert(1)'}]),
   ]) assert.ok(lib.planTransfer('catalog',bad,catalog,null).errors.length>0,bad)
@@ -948,7 +964,7 @@ test('gerador separa imagem da compra e preserva nutrição no CSV de atualizaç
   assert.equal(plan.errors.length,0)
   assert.equal(plan.rows[0].payload.image_url,'https://images.test/foto.jpg')
   assert.equal(plan.rows[0].payload.kcal_per_package,3580)
-  assert.equal(plan.rows[0].payload.price_avg,4.29)
+  assert.equal(plan.rows[0].payload.price_avg,'4.29')
 })
 
 test('gerador rejeita outro tamanho, mercado desconhecido, URL vazia e preço ambíguo',()=>{
@@ -1009,14 +1025,15 @@ test('CSV impede dois nomes concorrentes para embalagens do mesmo ingrediente', 
 test('CSV de fibras distingue ausente e zero e mantém a informação na coleta de imagem', () => {
   const f=transferFixture(),lib=transferLib()
   for(const fiber of [null,0,12.5]){
-    const card={...f.card,fiber_g:fiber}
+    const nutrition_facts=f.card.nutrition_facts.filter(item=>item.key!=='fiber').concat(fiber===null?[]:[{key:'fiber',label:'Fibras alimentares',unit:'g',value:fiber}])
+    const card={...f.card,fiber_g:fiber,nutrition_facts}
     const catalog={...f.catalog,cards:[card]}
     const plan=lib.planTransfer('catalog',lib.exportCatalog([card]),catalog,null)
     assert.equal(plan.errors.length,0)
     assert.equal(plan.rows[0].payload.fiber_g,fiber)
     assert.equal(plan.rows[0].action,'unchanged')
   }
-  const card={...f.card,fiber_g:12.5}
+  const card={...f.card,fiber_g:12.5,nutrition_facts:[...f.card.nutrition_facts,{key:'fiber',label:'Fibras alimentares',unit:'g',value:12.5}]}
   const plan=lib.planTransfer('catalog',lib.exportCatalog([{...card,image_url:'https://a.test/nova.jpg',fiber_g:null}]),{...f.catalog,cards:[card]},null)
   assert.equal(plan.errors.length,0)
   assert.equal(plan.rows[0].payload.fiber_g,12.5)
