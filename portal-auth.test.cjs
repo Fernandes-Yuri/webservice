@@ -769,6 +769,18 @@ test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças n
   assert.equal(imported.rows[0].payload.price_avg,'4.29')
 })
 
+test('CSV para preencher lista todos os produtos com nome e ID e mantém o restante em branco', () => {
+  const lib=transferLib(),{catalog}=transferFixture()
+  const csv=lib.exportCatalogForCompletion(catalog.cards)
+  assert.ok(csv.includes('"2";"rice1";"";"Arroz ""Tipo 1""; cru"'))
+  const plan=lib.planTransfer('catalog',csv,catalog,null)
+  assert.equal(plan.errors.length,0)
+  assert.equal(plan.rows[0].action,'unchanged')
+  assert.equal(plan.rows[0].payload.name,catalog.cards[0].name)
+  assert.equal(plan.rows[0].payload.category,catalog.cards[0].category)
+  assert.equal(plan.rows[0].payload.nutrition_facts.length,catalog.cards[0].nutrition_facts.length)
+})
+
 test('CSV preserva células vazias e exige dados completos para produto novo', () => {
   const lib=transferLib(),{catalog}=transferFixture()
   const partial=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nome:'Arroz alterado'}])

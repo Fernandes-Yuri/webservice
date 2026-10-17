@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { columnsFor, exportCatalog, exportOffers, writeCsv, TRANSFER_BYTES, TRANSFER_LIMIT, type TransferKind, type TransferPlan } from '@/lib/grocery-transfer'
+import { columnsFor, exportCatalog, exportCatalogForCompletion, exportOffers, writeCsv, TRANSFER_BYTES, TRANSFER_LIMIT, type TransferKind, type TransferPlan } from '@/lib/grocery-transfer'
 import type { RetailSnapshot } from '@/lib/grocery-retail'
 import type { EditionSnapshot } from '@/lib/grocery-editorial'
 import { collectorKit, collectorScript } from '@/lib/grocery-collector'
@@ -42,7 +42,8 @@ export default function GroceryTransferPanel({ catalog, edition, disabled, onApp
     <div className="mt-4 space-y-4">
       <p className="text-sm text-slate-600">Dois modelos: catálogo de produtos e ofertas da edição. Use CSV UTF-8 separado por ponto e vírgula, até {TRANSFER_LIMIT} linhas e 1 MiB. Valores decimais aceitam vírgula ou ponto, sem separador de milhar.</p>
       <label className="block text-sm font-semibold">Modelo CSV<select aria-label="Modelo CSV" className={input + ' mt-1'} disabled={busy} value={kind} onChange={e => { setKind(e.target.value as TransferKind); changeCsv('') }}><option value="catalog">Catálogo de produtos e embalagens</option><option value="offers">Ofertas da edição selecionada</option></select></label>
-      <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={() => download(kind === 'catalog' ? 'modelo-catalogo.csv' : 'modelo-ofertas.csv', writeCsv(columnsFor(kind), []))}>Baixar modelo vazio</button><button className={button} disabled={busy || disabled || kind === 'offers' && !edition} onClick={() => download(kind === 'catalog' ? 'catalogo-produtos.csv' : `ofertas-${edition!.edition.id}.csv`, kind === 'catalog' ? exportCatalog(catalog.cards) : exportOffers(edition!))}>Exportar dados atuais</button><button className={button} onClick={() => setReference(!reference)} aria-expanded={reference}>Consultar identificadores e colunas</button></div>
+      <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={() => download(kind === 'catalog' ? 'modelo-catalogo.csv' : 'modelo-ofertas.csv', writeCsv(columnsFor(kind), []))}>Baixar modelo vazio</button><button className={button} disabled={busy || disabled || kind === 'offers' && !edition} onClick={() => download(kind === 'catalog' ? 'catalogo-produtos.csv' : `ofertas-${edition!.edition.id}.csv`, kind === 'catalog' ? exportCatalog(catalog.cards) : exportOffers(edition!))}>Exportar dados atuais</button>{kind === 'catalog' && <button className={button} disabled={busy || disabled} onClick={() => download('alimentos-para-preencher.csv', exportCatalogForCompletion(catalog.cards))}>Exportar lista para preencher</button>}<button className={button} onClick={() => setReference(!reference)} aria-expanded={reference}>Consultar identificadores e colunas</button></div>
+      {kind === 'catalog' && <p className="text-xs text-slate-500">A lista para preencher traz o nome e o ID de cada produto; os demais campos ficam vazios. O ID permite importar as alterações no alimento correto.</p>}
       <details className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
         <summary className="cursor-pointer text-sm font-bold">Coleta supervisionada no Firefox</summary>
         <div className="mt-3 space-y-3 text-sm"><p>Baixe os identificadores e o gerador para o script de pesquisa. O gerador monta os CSVs de ofertas e imagens, preservando a ficha nutricional já cadastrada. Ele não navega nem extrai dados da página sozinho.</p>
