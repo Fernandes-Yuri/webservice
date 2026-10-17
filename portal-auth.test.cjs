@@ -756,6 +756,7 @@ test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças n
   }
   const csv=lib.exportCatalog(catalog.cards)
   assert.ok(csv.includes('nutrientes_json'))
+  assert.ok(csv.includes('"1000 g"'))
   assert.ok(csv.includes('Sódio'))
   assert.ok(!csv.includes('preco_referencia'))
   assert.ok(!csv.includes('"4,29"'))
@@ -769,16 +770,25 @@ test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças n
   assert.equal(imported.rows[0].payload.price_avg,'4.29')
 })
 
-test('CSV para preencher lista todos os produtos com nome e ID e mantém o restante em branco', () => {
+test('CSV para preencher lista produtos e ingredientes ainda sem embalagem, mantendo campos de cadastro em branco', () => {
   const lib=transferLib(),{catalog}=transferFixture()
-  const csv=lib.exportCatalogForCompletion(catalog.cards)
-  assert.ok(csv.includes('"2";"rice1";"";"Arroz ""Tipo 1""; cru"'))
+  const ingredients=[...catalog.ingredients,{slug:'aveia',name:'Aveia',unit:'kg'}]
+  const csv=lib.exportCatalogForCompletion([...catalog.cards,catalog.cards[0]],[...ingredients,ingredients.at(-1)])
+  assert.ok(csv.includes('"2";"rice1";"arroz";"Arroz ""Tipo 1""; cru"'))
+  assert.equal(csv.split('"pendente-aveia"').length-1,1)
+  assert.equal(csv.split('"rice1"').length-1,1)
   const plan=lib.planTransfer('catalog',csv,catalog,null)
-  assert.equal(plan.errors.length,0)
+  assert.equal(plan.errors.length,1)
   assert.equal(plan.rows[0].action,'unchanged')
   assert.equal(plan.rows[0].payload.name,catalog.cards[0].name)
   assert.equal(plan.rows[0].payload.category,catalog.cards[0].category)
   assert.equal(plan.rows[0].payload.nutrition_facts.length,catalog.cards[0].nutrition_facts.length)
+  assert.ok(csv.includes('"2";"pendente-aveia";"aveia";"Aveia"'))
+  const filled=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'pendente-aveia',ingrediente_slug:'aveia',nome:'Aveia',categoria:'Cereais',imagem_url:'https://example.test/aveia.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:1000,unidade_embalagem:'g',nutrientes_json:'[{"key":"calories","label":"Calorias","unit":"kcal","value":3500}]',ativo:'sim'}])
+  const created=lib.planTransfer('catalog',filled,{...catalog,ingredients},null)
+  assert.equal(created.errors.length,0,JSON.stringify(created.errors))
+  assert.equal(created.rows[0].action,'create')
+  assert.equal(created.rows[0].payload.linked_ingredient_slug,'aveia')
 })
 
 test('CSV preserva células vazias e exige dados completos para produto novo', () => {
@@ -788,6 +798,8 @@ test('CSV preserva células vazias e exige dados completos para produto novo', (
   assert.equal(plan.errors.length,0)
   assert.equal(plan.rows[0].action,'update')
   assert.equal(plan.rows[0].payload.name,'Arroz alterado')
+  const contradictory=lib.planTransfer('catalog',lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',embalagem:'Pote 200 g'}]),catalog,null)
+  assert.equal(contradictory.rows[0].payload.package_display,'1000 g')
   assert.equal(plan.rows[0].payload.kcal_per_package,3580)
   assert.equal(plan.rows[0].payload.linked_ingredient_slug,'arroz')
   assert.equal(JSON.stringify(plan.rows[0].payload.clinical_tags),JSON.stringify(['isDiabetesSafe','isHypertensionSafe']))

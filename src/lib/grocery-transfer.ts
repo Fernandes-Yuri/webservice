@@ -22,6 +22,10 @@ function normalizedFacts(card: RetailCard): NutritionFact[] {
     ...(card.fiber_g == null ? [] : [{ key: 'fiber', label: 'Fibras alimentares', unit: 'g', value: Number(card.fiber_g) }]),
   ]
 }
+function canonicalPackageDisplay(value: unknown, unit: unknown): string {
+  return Number.isFinite(Number(value)) && Number(value) > 0 && ['g', 'ml', 'un'].includes(String(unit))
+    ? `${Number(value)} ${String(unit)}` : ''
+}
 
 // Quoting protects delimiters/newlines; the reversible apostrophe protects spreadsheet formulas.
 function encodeCell(value: unknown): string {
@@ -34,11 +38,28 @@ export function writeCsv(columns: string[], rows: Record<string, unknown>[]): st
   return '\uFEFF' + columns.join(';') + '\r\n' + rows.map(row => columns.map(col => encodeCell(row[col])).join(';')).join('\r\n') + (rows.length ? '\r\n' : '')
 }
 export function exportCatalog(cards: RetailCard[]): string {
-  return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name, categoria: c.category, imagem_url: c.image_url, embalagem: c.package_display, conteudo_embalagem: Number(c.package_net_value), unidade_embalagem: c.package_unit, nutrientes_json: JSON.stringify(normalizedFacts(c)), ativo: c.active ? 'sim' : 'nao' })))
+  return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name, categoria: c.category, imagem_url: c.image_url, embalagem: canonicalPackageDisplay(c.package_net_value, c.package_unit), conteudo_embalagem: Number(c.package_net_value), unidade_embalagem: c.package_unit, nutrientes_json: JSON.stringify(normalizedFacts(c)), ativo: c.active ? 'sim' : 'nao' })))
 }
-/** Existing products and names prefilled; editable catalog fields are left blank. */
-export function exportCatalogForCompletion(cards: RetailCard[]): string {
-  return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, nome: c.name })))
+/** Existing products and ingredients without a product card, ready to complete. */
+export function exportCatalogForCompletion(cards: RetailCard[], ingredients: RetailSnapshot['ingredients'] = []): string {
+  const seenProductIds = new Set<string>()
+  const rows = cards.filter(c => {
+    if (seenProductIds.has(c.id)) return false
+    seenProductIds.add(c.id)
+    return true
+  }).map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name }))
+  const usedIds = new Set(cards.map(c => c.id))
+  const seenIngredientSlugs = new Set<string>()
+  for (const ingredient of ingredients) {
+    if (seenIngredientSlugs.has(ingredient.slug) || cards.some(card => card.linked_ingredient_slug === ingredient.slug)) continue
+    seenIngredientSlugs.add(ingredient.slug)
+    const base = `pendente-${ingredient.slug}`
+    let id = base, suffix = 2
+    while (usedIds.has(id)) id = `${base}-${suffix++}`
+    usedIds.add(id)
+    rows.push({ versao_modelo: CATALOG_VERSION, produto_id: id, ingrediente_slug: ingredient.slug, nome: ingredient.name })
+  }
+  return writeCsv(CATALOG_COLUMNS, rows)
 }
 export function exportOffers(snapshot: EditionSnapshot): string {
   return writeCsv(OFFER_COLUMNS, snapshot.quotes.map(q => ({ versao_modelo: '1', semana_id: snapshot.edition.id, produto_id: q.card_id, mercado_id: q.market_id, url_compra: q.product_store_url, preco: Number(q.price), pesquisado_em: q.researched_at, confirmado: q.confirmed ? 'sim' : 'nao', condicoes: q.conditions, quantidade_minima: q.minimum_quantity, exige_clube: q.membership_required ? 'sim' : 'nao' })))
@@ -93,6 +114,7 @@ function textRequired(payload: Record<string, unknown>, key: string, label: stri
 function normalizeCard(card: RetailCard): Record<string, unknown> {
   const { markets: _markets, ...fields } = card; void _markets
   const payload: Record<string, unknown> = { ...fields, nutrition_facts: normalizedFacts(card) }
+  payload.package_display = canonicalPackageDisplay(payload.package_net_value, payload.package_unit)
   if (payload.fiber_g == null) payload.fiber_g = null
   for (const key of Object.values(numericFields)) payload[key] = Number(payload[key])
   for (const key of Object.values(FACT_MIRRORS)) if (key !== 'fiber_g') payload[key] = Number(payload[key] || 0)
@@ -133,6 +155,9 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
             else if (column === 'ativo') payload[field] = boolean(values[column], column)
             else payload[field] = values[column]
           }
+          // The numeric content and unit are the source of truth. Never keep a
+          // second, potentially contradictory, free-text package quantity.
+          payload.package_display = canonicalPackageDisplay(payload.package_net_value, payload.package_unit)
           if (values.nutrientes_json) {
             let facts: unknown
             try { facts = JSON.parse(values.nutrientes_json) } catch { throw new Error('nutrientes_json: informe uma lista JSON válida de nutrientes.') }
