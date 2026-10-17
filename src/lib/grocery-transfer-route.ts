@@ -29,7 +29,14 @@ export async function groceryTransferRoute(request: Request) {
     const savedLines: number[] = []
     for (const row of plan.rows.filter(r => r.action !== 'unchanged')) {
       try {
-        if (body.kind === 'catalog') await groceryRetailGateway('save', { kind: 'card', payload: row.payload })
+        if (body.kind === 'catalog') {
+          const ingredientSlug = row.payload.linked_ingredient_slug
+          const shouldSyncName = typeof ingredientSlug === 'string' && (!row.before || row.changes.includes('name') || row.changes.includes('linked_ingredient_slug'))
+          const mutation = shouldSyncName
+            ? { kind: 'card_with_ingredient', payload: { card: row.payload, ingredient: { slug: ingredientSlug, changes: { name: row.payload.name } } } }
+            : { kind: 'card', payload: row.payload }
+          await groceryRetailGateway('save', mutation)
+        }
         else edition = await groceryEditorialGateway('save', body.editionId, { expected_revision: edition!.edition.revision, operation: 'quote', payload: row.payload }) as EditionSnapshot
         savedLines.push(row.line)
       } catch (error) {
