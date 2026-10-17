@@ -673,14 +673,15 @@ test('catálogo reúne a base e os produtos sem duplicar vínculos nem inferir p
   const { buildCatalog } = load('src/lib/grocery-catalog.ts', {})
   const ingredients = [{ slug: 'arroz', name: 'Arroz', group: 'Grãos', active: true }, { slug: 'feijao', name: 'Feijão', group: '', active: true }]
   const cards = [
-    { id: 'arroz1', name: 'Arroz 1 kg', linked_ingredient_slug: 'arroz', active: true },
-    { id: 'arroz5', name: 'Arroz 5 kg', linked_ingredient_slug: 'arroz', active: true },
+    { id: 'arroz1', name: 'Arroz 1 kg', category: 'Cereais', linked_ingredient_slug: 'arroz', active: true },
+    { id: 'arroz5', name: 'Arroz 5 kg', category: 'Cereais', linked_ingredient_slug: 'arroz', active: true },
     { id: 'feijao-sem-vinculo', name: 'Feijão', linked_ingredient_slug: null, active: true },
     { id: 'vinculo-antigo', name: 'Produto legado', linked_ingredient_slug: 'ausente', active: false },
   ]
   const result = buildCatalog(ingredients, cards)
   assert.equal(result.length, 4)
   assert.equal(result[0].cards.length, 2)
+  assert.equal(result[0].category, 'Cereais')
   assert.equal(result[1].cards.length, 0)
   assert.equal(result[1].category, 'Sem categoria')
   assert.equal(result[2].ingredient, null)

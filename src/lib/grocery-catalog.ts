@@ -20,8 +20,11 @@ export function buildCatalog(ingredients: GroceryIngredient[], cards: RetailCard
   const entries = [
     ...ingredients.map(ingredient => {
       const products = grouped.get(ingredient.slug) || []
+      // A categoria de corredor pertence ao produto/embalagem. `group` no
+      // ingrediente é um agrupador legado para planejamento, não uma categoria.
+      const representative = products.find(card => card.active) || products[0]
       return { key: 'ingredient:' + ingredient.slug, name: ingredient.name,
-        category: ingredient.group || 'Sem categoria', active: ingredient.active,
+        category: representative?.category || ingredient.group || 'Sem categoria', active: ingredient.active,
         updatedAt: [ingredient.updated_at, ...products.map(card => card.updated_at)].filter((value): value is string => !!value).sort().at(-1) || null,
         ingredient, cards: products }
     }),
