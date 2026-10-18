@@ -28,11 +28,7 @@ export async function groceryTransferRoute(request: Request) {
     for (const row of plan.rows.filter(r => r.action !== 'unchanged')) {
       try {
         if (body.kind === 'catalog') {
-          const ingredientSlug = row.payload.linked_ingredient_slug
-          const shouldSyncName = typeof ingredientSlug === 'string' && (!row.before || row.changes.includes('name') || row.changes.includes('linked_ingredient_slug'))
-          const mutation = shouldSyncName
-            ? { kind: 'card_with_ingredient', payload: { card: row.payload, ingredient: { slug: ingredientSlug, changes: { name: row.payload.name } } } }
-            : { kind: 'card', payload: row.payload }
+          const mutation = { kind: 'food', payload: { card: row.payload } }
           await groceryRetailGateway('save', mutation)
         }
 
