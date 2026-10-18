@@ -3,13 +3,14 @@ import { referenceIsStale } from './grocery-nutrition-reference'
 import type { EditionQuote, EditionSnapshot } from './grocery-editorial'
 
 export type TransferKind = 'catalog' | 'offers'
-export const TRANSFER_LIMIT = 200
-export const TRANSFER_BYTES = 1024 * 1024
+export const TRANSFER_LIMIT = 1000
+export const TRANSFER_BYTES = 10 * 1024 * 1024
 const DEFAULT_CLINICAL_TAGS = ['isDiabetesSafe', 'isHypertensionSafe']
 export const CATALOG_VERSION = '2'
-export const CATALOG_COLUMNS = ['versao_modelo', 'produto_id', 'ingrediente_slug', 'nome', 'categoria', 'imagem_url', 'embalagem', 'conteudo_embalagem', 'unidade_embalagem', 'nutrientes_json', 'ativo']
+export const LEGACY_CATALOG_COLUMNS = ['versao_modelo', 'produto_id', 'ingrediente_slug', 'nome', 'categoria', 'imagem_url', 'embalagem', 'conteudo_embalagem', 'unidade_embalagem', 'nutrientes_json', 'ativo']
+export const CATALOG_COLUMNS = [...LEGACY_CATALOG_COLUMNS, 'preco_estimado', 'preco_referencia', 'mercado_id', 'mercado_nome', 'mercado_site', 'mercado_logo_url', 'preco_pesquisado_em', 'url_produto', 'atualizado_em', 'referencias_precos_json', 'situacao_cadastro']
 export const OFFER_COLUMNS = ['versao_modelo', 'semana_id', 'produto_id', 'mercado_id', 'url_compra', 'preco', 'pesquisado_em', 'confirmado', 'condicoes', 'quantidade_minima', 'exige_clube']
-export type TransferRow = { line: number; key: string; name: string; action: 'create' | 'update' | 'unchanged'; payload: Record<string, unknown>; before: Record<string, unknown> | null; changes: string[] }
+export type TransferRow = { line: number; key: string; name: string; action: 'create' | 'update' | 'unchanged'; payload: Record<string, unknown>; before: Record<string, unknown> | null; changes: string[]; reference?: { market_id: string; last_updated: string; price: number; product_store_url?: string | null } }
 export type TransferPlan = { rows: TransferRow[]; errors: { line: number; message: string }[] }
 export const columnsFor = (kind: TransferKind) => kind === 'catalog' ? CATALOG_COLUMNS : OFFER_COLUMNS
 const FACT_MIRRORS: Record<string, string> = { calories: 'kcal_per_package', carbohydrates: 'carbs_g', protein: 'protein_g', fat: 'fat_g', fiber: 'fiber_g' }
@@ -50,8 +51,20 @@ function decodeCell(value: string): string { return /^'[=+\-@\t\r']/.test(value)
 export function writeCsv(columns: string[], rows: Record<string, unknown>[]): string {
   return '\uFEFF' + columns.join(';') + '\r\n' + rows.map(row => columns.map(col => encodeCell(row[col])).join(';')).join('\r\n') + (rows.length ? '\r\n' : '')
 }
+function catalogRow(c: RetailCard): Record<string, unknown> {
+  const latest = [...c.markets].sort((a, b) => Date.parse(b.last_updated) - Date.parse(a.last_updated))[0]
+  return { versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug,
+    nome: c.name, categoria: c.category, imagem_url: c.image_url,
+    embalagem: canonicalPackageDisplay(c.package_net_value, c.package_unit), conteudo_embalagem: Number(c.package_net_value),
+    unidade_embalagem: c.package_unit, nutrientes_json: JSON.stringify(normalizedFacts(c)), ativo: c.active ? 'sim' : 'nao',
+    preco_estimado: Number(c.price_avg), preco_referencia: latest ? Number(latest.price) : '',
+    mercado_id: latest?.market_id, mercado_nome: latest?.market_name, mercado_site: latest?.website_url,
+    mercado_logo_url: latest?.market_logo_url, preco_pesquisado_em: latest?.last_updated,
+    url_produto: latest?.product_store_url, atualizado_em: c.updated_at,
+    referencias_precos_json: JSON.stringify(c.markets), situacao_cadastro: 'cadastrado' }
+}
 export function exportCatalog(cards: RetailCard[]): string {
-  return writeCsv(CATALOG_COLUMNS, cards.map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name, categoria: c.category, imagem_url: c.image_url, embalagem: canonicalPackageDisplay(c.package_net_value, c.package_unit), conteudo_embalagem: Number(c.package_net_value), unidade_embalagem: c.package_unit, nutrientes_json: JSON.stringify(normalizedFacts(c)), ativo: c.active ? 'sim' : 'nao' })))
+  return writeCsv(CATALOG_COLUMNS, cards.map(catalogRow))
 }
 /** Existing products and ingredients without a product card, ready to complete. */
 export function exportCatalogForCompletion(cards: RetailCard[], ingredients: RetailSnapshot['ingredients'] = []): string {
@@ -60,7 +73,7 @@ export function exportCatalogForCompletion(cards: RetailCard[], ingredients: Ret
     if (seenProductIds.has(c.id)) return false
     seenProductIds.add(c.id)
     return true
-  }).map(c => ({ versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug, nome: c.name }))
+  }).map(catalogRow)
   const usedIds = new Set(cards.map(c => c.id))
   const seenIngredientSlugs = new Set<string>()
   for (const ingredient of ingredients) {
@@ -70,7 +83,7 @@ export function exportCatalogForCompletion(cards: RetailCard[], ingredients: Ret
     let id = base, suffix = 2
     while (usedIds.has(id)) id = `${base}-${suffix++}`
     usedIds.add(id)
-    rows.push({ versao_modelo: CATALOG_VERSION, produto_id: id, ingrediente_slug: ingredient.slug, nome: ingredient.name })
+    rows.push({ versao_modelo: CATALOG_VERSION, produto_id: id, ingrediente_slug: ingredient.slug, nome: ingredient.name, categoria: ingredient.group || '', unidade_embalagem: { kg: 'g', L: 'ml', un: 'un' }[ingredient.unit], ativo: ingredient.active === false ? 'nao' : 'sim', situacao_cadastro: 'preencher' })
   }
   return writeCsv(CATALOG_COLUMNS, rows)
 }
@@ -107,7 +120,7 @@ function readCsv(content: string): { line: number; cells: string[] }[] {
   }
   return rows
 }
-const numericFields = { conteudo_embalagem: 'package_net_value' } as const
+const numericFields = { conteudo_embalagem: 'package_net_value', preco_estimado: 'price_avg' } as const
 const cardFields = { nome: 'name', categoria: 'category', imagem_url: 'image_url', embalagem: 'package_display', unidade_embalagem: 'package_unit', ingrediente_slug: 'linked_ingredient_slug', ativo: 'active', ...numericFields } as const
 function decimal(text: string, label: string, max: number, allowZero = false): number {
   if (!/^\d+([.,]\d{1,2})?$/.test(text)) throw new Error(`${label}: informe um número com até duas casas, sem separador de milhar.`)
@@ -140,9 +153,9 @@ function normalizeQuote(quote: EditionQuote): Record<string, unknown> {
 export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSnapshot, edition: EditionSnapshot | null, now = Date.now()): TransferPlan {
   const plan: TransferPlan = { rows: [], errors: [] }
   try {
-    if (new TextEncoder().encode(csv).length > TRANSFER_BYTES) throw new Error('O CSV deve ter no máximo 1 MiB.')
+    if (new TextEncoder().encode(csv).length > TRANSFER_BYTES) throw new Error('O CSV deve ter no máximo 10 MiB.')
     const parsed = readCsv(csv), columns = columnsFor(kind), header = parsed.shift()
-    if (!header || header.cells.length !== columns.length || new Set(header.cells).size !== columns.length || columns.some(c => !header.cells.includes(c))) throw new Error('Cabeçalho incompatível. Baixe o modelo atual de catálogo ou ofertas; formatos antigos não são aceitos.')
+    if (!header || new Set(header.cells).size !== header.cells.length || header.cells.some(c => !columns.includes(c)) || (kind === 'catalog' ? LEGACY_CATALOG_COLUMNS : columns).some(c => !header.cells.includes(c))) throw new Error('Cabeçalho incompatível. Baixe o modelo atual de catálogo ou ofertas; formatos antigos não são aceitos.')
     if (!parsed.length) throw new Error('O arquivo contém apenas o cabeçalho. Preencha ao menos uma linha.')
     if (parsed.length > TRANSFER_LIMIT) throw new Error(`Importe até ${TRANSFER_LIMIT} linhas por lote.`)
     if (kind === 'offers' && !edition) throw new Error('Selecione a semana para importar ofertas.')
@@ -158,13 +171,14 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
         if (seen.has(key)) throw new Error('Identificador repetido no lote. Use uma linha por produto ou por produto e mercado.')
         seen.add(key)
         let before: Record<string, unknown> | null, payload: Record<string, unknown>
+        let reference: TransferRow['reference']
         if (kind === 'catalog') {
           const existing = catalog.cards.find(c => c.id === id)
           before = existing ? normalizeCard(existing) : null
           payload = before ? { ...before } : { id, linked_ingredient_slug: null, clinical_tags: [], fiber_g: null, nutrition_facts: [], price_avg: 0 }
           for (const [column, field] of Object.entries(cardFields)) {
             if (!values[column]) continue // Empty cells preserve existing values; new required fields are validated below.
-            if (column in numericFields) payload[field] = decimal(values[column], column, 99999999.99)
+            if (column in numericFields) payload[field] = decimal(values[column], column, 99999999.99, column === 'preco_estimado')
             else if (column === 'ativo') payload[field] = boolean(values[column], column)
             else payload[field] = values[column]
           }
@@ -193,6 +207,24 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
             if (!keys.has('fiber')) payload.fiber_g = null
           }
           if (referenceIsStale(payload.nutrition_facts as NutritionFact[], String(payload.name), Number(payload.package_net_value), String(payload.package_unit))) throw new Error('A referência nutricional não corresponde ao nome, conteúdo ou unidade da embalagem. Recalcule os nutrientes antes de importar.')
+          if (values.mercado_id || values.preco_pesquisado_em || values.preco_referencia || values.url_produto) {
+            if (!values.mercado_id || !values.preco_pesquisado_em || !values.preco_referencia) throw new Error('Informe mercado_id, preco_referencia e preco_pesquisado_em juntos.')
+            const market = catalog.markets.find(m => m.id === values.mercado_id)
+            if (!market) throw new Error('mercado_id não cadastrado. Use o identificador de um mercado do portal.')
+            const price = decimal(values.preco_referencia, 'preco_referencia', 99999999.99)
+            const researched = values.preco_pesquisado_em
+            const parts = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(researched)
+            if (!parts || Number(parts[2]) < 1 || Number(parts[2]) > 12 || Number(parts[3]) < 1 || Number(parts[3]) > new Date(Date.UTC(Number(parts[1]), Number(parts[2]), 0)).getUTCDate() || (parts[4] && (Number(parts[4]) > 23 || Number(parts[5]) > 59 || Number(parts[6]) > 59)) || !Number.isFinite(Date.parse(researched))) throw new Error('preco_pesquisado_em: use uma data válida (AAAA-MM-DD ou ISO com fuso).')
+            const last_updated = new Date(researched).toISOString()
+            if (Date.parse(last_updated) > now) throw new Error('A data da pesquisa não pode estar no futuro.')
+            const prior = existing?.markets.find(m => m.market_id === market.id)
+            const product_store_url = values.url_produto || prior?.product_store_url || null
+            if (product_store_url) url(product_store_url, 'url_produto')
+            if (!prior || Number(prior.price) !== price || new Date(prior.last_updated).toISOString() !== last_updated || (prior.product_store_url || null) !== product_store_url) {
+              if (!market.active) throw new Error('O mercado precisa estar ativo para registrar uma referência de preço.')
+              reference = { market_id: market.id, price, last_updated, product_store_url }
+            }
+          }
           // Every item in this curated catalog is intended for both condition-specific storefronts.
           payload.clinical_tags = DEFAULT_CLINICAL_TAGS
           for (const [field, label, max] of [['name','nome',200],['category','categoria',100],['package_display','embalagem',100],['package_unit','unidade_embalagem',2]] as const) textRequired(payload, field, label, max)
@@ -234,9 +266,10 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
           if (String(payload.conditions).length > 2000) throw new Error('condicoes: máximo de 2000 caracteres.')
         }
         const changes = Object.keys(payload).filter(field => JSON.stringify(payload[field]) !== JSON.stringify(before?.[field]))
+        if (reference) changes.push('referencia_preco')
         const action = before ? (changes.length ? 'update' : 'unchanged') : 'create'
         if (kind === 'offers' && action !== 'unchanged' && (!catalog.cards.find(c => c.id === id)?.active || !catalog.markets.find(m => m.id === values.mercado_id)?.active)) throw new Error('Produto e supermercado devem estar ativos para criar ou alterar ofertas.')
-        plan.rows.push({ line: row.line, key, name: kind === 'catalog' ? String(payload.name) : `${catalog.cards.find(c => c.id === id)!.name} • ${catalog.markets.find(m => m.id === values.mercado_id)!.name}`, action, payload, before, changes })
+        plan.rows.push({ line: row.line, key, name: kind === 'catalog' ? String(payload.name) : `${catalog.cards.find(c => c.id === id)!.name} • ${catalog.markets.find(m => m.id === values.mercado_id)!.name}`, action, payload, before, changes, ...(reference ? { reference } : {}) })
       } catch (e) { plan.errors.push({ line: row.line, message: e instanceof Error ? e.message : 'Linha inválida.' }) }
     }
   } catch (e) { plan.errors.push({ line: 1, message: e instanceof Error ? e.message : 'CSV inválido.' }) }

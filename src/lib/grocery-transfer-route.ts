@@ -14,7 +14,7 @@ export async function groceryTransferRoute(request: Request) {
   let body: { kind: TransferKind; action: 'preview' | 'apply'; csv: string; editionId?: string; digest?: string }
   try { body = JSON.parse(raw) } catch { return NextResponse.json({ success: false, message: 'JSON inválido.' }, { status: 422 }) }
   if (!body || body.kind !== 'catalog' || !['preview','apply'].includes(body.action) || typeof body.csv !== 'string' || Buffer.byteLength(body.csv, 'utf8') > TRANSFER_BYTES) {
-    return NextResponse.json({ success: false, message: 'Informe catálogo, ação e CSV de até 1 MiB. Ofertas de edições antigas foram descontinuadas.' }, { status: 422 })
+    return NextResponse.json({ success: false, message: 'Informe catálogo, ação e CSV de até 10 MiB. Ofertas de edições antigas foram descontinuadas.' }, { status: 422 })
   }
   try {
     const catalog = await groceryRetailGateway('list') as RetailSnapshot
@@ -28,7 +28,7 @@ export async function groceryTransferRoute(request: Request) {
     for (const row of plan.rows.filter(r => r.action !== 'unchanged')) {
       try {
         if (body.kind === 'catalog') {
-          const mutation = { kind: 'food', payload: { card: row.payload } }
+          const mutation = { kind: 'food', payload: { card: row.payload, ...(row.reference ? { reference: row.reference } : {}) } }
           await groceryRetailGateway('save', mutation)
         }
 
@@ -38,7 +38,7 @@ export async function groceryTransferRoute(request: Request) {
         return NextResponse.json({ success: true, data: { plan, digest, edition, result: { status: 'partial', savedLines, failedLine: row.line, message: `${failure.message} A linha ${row.line} ficou sem confirmação. Revalide o arquivo para conferir o estado atual e continuar.` } } }, { headers: { 'Cache-Control': 'no-store' } })
       }
     }
-    return NextResponse.json({ success: true, data: { plan, digest, edition, result: { status: 'complete', savedLines, message: `${savedLines.length} linha(s) salva(s). ${plan.rows.filter(r => r.action === 'unchanged').length} sem alteração. Referências de preço são registradas no cadastro do produto.` } } }, { headers: { 'Cache-Control': 'no-store' } })
+    return NextResponse.json({ success: true, data: { plan, digest, edition, result: { status: 'complete', savedLines, message: `${savedLines.length} linha(s) salva(s). ${plan.rows.filter(r => r.action === 'unchanged').length} sem alteração. Dados do catálogo e referências de preço importados.` } } }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     const failure = gatewayFailure(error)
     return NextResponse.json({ success: false, message: failure.message }, { status: failure.status })
