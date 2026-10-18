@@ -181,13 +181,13 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
           }
           // Every item in this curated catalog is intended for both condition-specific storefronts.
           payload.clinical_tags = DEFAULT_CLINICAL_TAGS
-          for (const [field, label, max] of [['name','nome',200],['category','categoria',100],['image_url','imagem_url',4000],['package_display','embalagem',100],['package_unit','unidade_embalagem',2]] as const) textRequired(payload, field, label, max)
+          for (const [field, label, max] of [['name','nome',200],['category','categoria',100],['package_display','embalagem',100],['package_unit','unidade_embalagem',2]] as const) textRequired(payload, field, label, max)
           if (payload.package_net_value === undefined) throw new Error('conteudo_embalagem: obrigatório para um produto novo.')
           if (!existing && !values.nutrientes_json) throw new Error('nutrientes_json: obrigatório para um produto novo.')
           if (typeof payload.active !== 'boolean') throw new Error('ativo: obrigatório para um produto novo (sim/nao).')
           if (!['g','ml','un'].includes(String(payload.package_unit))) throw new Error('unidade_embalagem: use g, ml ou un.')
           if (payload.package_unit === 'un' && !Number.isInteger(payload.package_net_value)) throw new Error('Conteúdo em unidades deve ser inteiro.')
-          url(String(payload.image_url), 'imagem_url', true)
+          if (payload.image_url) url(String(payload.image_url), 'imagem_url', true)
           if (payload.linked_ingredient_slug) {
             const ingredient = catalog.ingredients.find(i => i.slug === payload.linked_ingredient_slug)
             if (!ingredient) throw new Error('ingrediente_slug não cadastrado. Cadastre o ingrediente ou corrija seu identificador.')

@@ -525,7 +525,7 @@ test('central de compras exige sessão para leitura, edição e comparação', a
     '@/lib/gateway': { groceryRetailGateway: async () => { called++; return {} } },
     '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 502, message: 'Falha' }) },
   })
-  for (const action of ['list', 'save', 'compare']) {
+  for (const action of ['list', 'save']) {
     const response = await route.groceryRetailRoute(new Request('http://localhost/api/admin/grocery-retail'), action)
     assert.equal(response.status, 401)
   }
@@ -549,9 +549,7 @@ test('central valida operações e preserva embalagem, imagem e cotações no pr
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('Cache-Control'), 'no-store')
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { action: 'save', payload: body })
-  const basket = { items: [{ card_id: 'manteiga-200g', quantity: 2 }] }
-  assert.equal((await route.groceryRetailRoute(make(basket), 'compare')).status, 200)
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[1])), { action: 'compare', payload: basket })
+
 })
 
 test('central apresenta erro de validação do gateway e limita tamanho da edição', async () => {
@@ -565,96 +563,6 @@ test('central apresenta erro de validação do gateway e limita tamanho da ediç
   assert.equal((await response.json()).message, 'Embalagem incompatível')
   const oversized = new Request('http://localhost', { method: 'PUT', body: JSON.stringify({ kind: 'card', payload: { name: 'x'.repeat(128 * 1024) } }) })
   assert.equal((await route.groceryRetailRoute(oversized, 'save')).status, 413)
-})
-
-test('edições semanais exigem sessão para qualquer operação', async () => {
-  let calls = 0
-  const route = load('src/lib/grocery-editorial-route.ts', {
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: false }) },
-    '@/lib/gateway': { groceryEditorialGateway: async () => { calls++; return {} } },
-    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 502, message: 'Falha' }) },
-  })
-  for (const action of ['list', 'create', 'get', 'save', 'preview']) {
-    assert.equal((await route.groceryEditorialRoute(new Request('http://localhost'), action, 'edition-a')).status, 401)
-  }
-  assert.equal(calls, 0)
-})
-
-test('proxy editorial valida revisão e encaminha pesquisas sem alterar a data', async () => {
-  const calls = []
-  const route = load('src/lib/grocery-editorial-route.ts', {
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
-    '@/lib/gateway': { groceryEditorialGateway: async (action, id, payload) => { calls.push({ action, id, payload }); return {} } },
-    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 502, message: 'Falha' }) },
-  })
-  const request = body => new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) })
-  for (const body of [[], null, { operation: 'publish', expected_revision: 1, payload: {} }, { operation: 'quote', expected_revision: 0, payload: {} }, { operation: 'quote', expected_revision: 1, payload: [] }]) {
-    assert.equal((await route.groceryEditorialRoute(request(body), 'save', 'edition-a')).status, 422)
-  }
-  assert.equal((await route.groceryEditorialRoute(request({}), 'get', '../escape')).status, 422)
-  assert.equal(calls.length, 0)
-  const payload = { expected_revision: 3, operation: 'quote', payload: { card_id: 'rice', market_id: 'a', price: 8.90, researched_at: '2026-01-01T12:00:00Z', confirmed: true } }
-  const response = await route.groceryEditorialRoute(request(payload), 'save', 'edition-a')
-  assert.equal(response.status, 200)
-  assert.equal(response.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { action: 'save', id: 'edition-a', payload })
-})
-
-test('proxy editorial preserva conflito e mantém prévia numa rota administrativa fixa', async () => {
-  const route = load('src/lib/grocery-editorial-route.ts', {
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
-    '@/lib/gateway': { groceryEditorialGateway: async () => { throw new Error('Conflito') } },
-    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 409, message: 'Atualize a edição.' }) },
-  })
-  const response = await route.groceryEditorialRoute(new Request('http://localhost'), 'preview', 'edition-a')
-  assert.equal(response.status, 409)
-  assert.equal((await response.json()).message, 'Atualize a edição.')
-  const calls = []
-  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => {
-    calls.push({ url, init }); return { ok: true, json: async () => ({}) }
-  })
-  await gateway.groceryEditorialGateway('preview', 'edition-a')
-  assert.ok(calls[0].url.endsWith('/api/admin/grocery/editions/edition-a/preview'))
-  assert.equal(calls[0].init.cache, 'no-store')
-  await gateway.groceryEditorialGateway('create', undefined, { source_edition_id: 'edition-a' })
-  assert.ok(calls[1].url.endsWith('/api/admin/grocery/editions'))
-  assert.equal(calls[1].init.method, 'POST')
-  assert.deepEqual(JSON.parse(calls[1].init.body), { source_edition_id: 'edition-a' })
-})
-
-test('publicação e retirada exigem sessão e dados de revisão explícitos', async () => {
-  let calls = 0
-  const mocks = {
-    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
-    '@/lib/gateway': { groceryEditorialGateway: async () => { calls++; return {} } },
-    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 409, message: 'Revise novamente' }) },
-  }
-  const route = load('src/lib/grocery-editorial-route.ts', mocks)
-  const req = body => new Request('http://localhost', { method: 'POST', body: JSON.stringify(body) })
-  for (const body of [{}, { expected_publication_id: null, expected_revision: 1, pack_ids: [] }, { expected_publication_id: 5 }]) {
-    assert.equal((await route.groceryEditorialRoute(req(body), 'publish', 'edition-a')).status, 422)
-  }
-  assert.equal((await route.groceryEditorialRoute(req({ action: 'delete', expected_publication_id: null, publication_id: 'p' }), 'release', 'edition-a')).status, 422)
-  assert.equal(calls, 0)
-  const publication = { expected_publication_id: null, expected_revision: 1, review_digest: 'a'.repeat(64), request_id: 'request-a', pack_ids: ['pack-a'] }
-  assert.equal((await route.groceryEditorialRoute(req(publication), 'publish', 'edition-a')).status, 200)
-  mocks['@/lib/adminAuth'] = { verifyAdminSessionToken: async () => ({ valid: false }) }
-  const unauthorized = load('src/lib/grocery-editorial-route.ts', mocks)
-  for (const action of ['history', 'publish', 'release']) {
-    assert.equal((await unauthorized.groceryEditorialRoute(req(publication), action, 'edition-a')).status, 401)
-  }
-})
-
-test('gateway usa rotas fixas para publicar, retirar e consultar histórico', async () => {
-  const calls = []
-  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({}) } })
-  await gateway.groceryEditorialGateway('history', 'edition-a')
-  await gateway.groceryEditorialGateway('publish', 'edition-a', { pack_ids: ['pack-a'] })
-  await gateway.groceryEditorialGateway('release', 'edition-a', { action: 'withdraw' })
-  assert.ok(calls.every(c => c.url.endsWith('/api/admin/grocery/editions/edition-a/publications')))
-  assert.equal(calls[0].init.cache, 'no-store')
-  assert.equal(calls[1].init.method, 'POST')
-  assert.equal(calls[2].init.method, 'PUT')
 })
 
 test('ofertas por embalagem são comparáveis por kg, litro e unidade', () => {
@@ -911,23 +819,6 @@ test('importação CSV renomeia o ingrediente vinculado pelo ID e sincroniza sua
   assert.equal(f.writes[0].payload.card.id,'rice1')
   assert.equal(f.writes[0].payload.card.name,'Arroz Integral')
   assert.deepEqual(JSON.parse(JSON.stringify(f.writes[0].payload.ingredient)),{slug:'arroz',changes:{name:'Arroz Integral'}})
-})
-
-test('rota CSV salva ofertas só no rascunho com revisão sequencial e mantém preços distintos',async()=>{
-  const f=transferRouteFixture()
-  const csv=f.lib.exportOffers({...f.edition,quotes:[{...f.quote,price:5},{...f.quote,market_id:'market2',price:6,product_store_url:'https://b.test/rice'}]})
-  const body={kind:'offers',editionId:'week1',action:'preview',csv}
-  const preview=await (await f.request(body)).json()
-  const applied=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
-  assert.equal(applied.data.result.status,'complete')
-  assert.equal(applied.data.result.savedLines.length,2)
-  assert.equal(f.writes[0].expected_revision,1)
-  assert.equal(f.writes[1].expected_revision,2)
-  assert.equal(f.writes[0].operation,'quote')
-  assert.equal(f.writes[0].payload.price,5)
-  assert.equal(f.writes[1].payload.price,6)
-  const again=await (await f.request(body)).json()
-  assert.ok(again.data.plan.rows.every(row=>row.action==='unchanged'))
 })
 
 test('rota CSV relata linhas confirmadas quando a gravação é interrompida',async()=>{

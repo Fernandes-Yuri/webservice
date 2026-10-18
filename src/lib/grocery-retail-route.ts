@@ -3,7 +3,7 @@ import { verifyAdminSessionToken } from '@/lib/adminAuth'
 import { groceryRetailGateway } from '@/lib/gateway'
 import { gatewayFailure } from '@/lib/grocery-gateway-error'
 
-export async function groceryRetailRoute(request: Request, action: 'list' | 'save' | 'compare') {
+export async function groceryRetailRoute(request: Request, action: 'list' | 'save') {
   const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
   if (!admin.valid) return NextResponse.json({ success: false, message: 'Acesso não autorizado.' }, { status: 401 })
   let body: unknown
@@ -21,9 +21,7 @@ export async function groceryRetailRoute(request: Request, action: 'list' | 'sav
       !record.payload || typeof record.payload !== 'object' || Array.isArray(record.payload))) {
       return NextResponse.json({ success: false, message: 'Operação de catálogo inválida.' }, { status: 422 })
     }
-    if (action === 'compare' && !Array.isArray(record.items)) {
-      return NextResponse.json({ success: false, message: 'Informe os produtos da cesta.' }, { status: 422 })
-    }
+
   }
   try {
     const data = await groceryRetailGateway(action, body)
