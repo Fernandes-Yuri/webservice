@@ -18,7 +18,7 @@
 
 Decisão do fundador em 15/10/2026: gateway/AWS e portal online são um ambiente de testes operacionais, ainda sem usuários reais. A nomenclatura histórica “produção” indica o serviço online, não um lançamento final. O portal fica disponível para testes manuais do fundador; a decisão anterior de mantê-lo offline é histórica e foi superada.
 
-A central da lista de compras administra catálogo, embalagens, imagens, retirada/reativação de produtos, pesquisas semanais e packs por supermercado. O catálogo atual sincroniza com o APK; packs requerem publicação de versão revisada. Históricos e listas já adotadas são preservados. Nesta homologação, Android é distribuído como APK debug, sem lançamento de release.
+A central da lista de compras administra alimentos, embalagens, nutrientes e referências de preço com fonte e data. O mercadinho permite seleção livre para estimar o orçamento alimentar. Packs por mercado e publicação semanal foram descontinuados. A migração 065 do gateway aplica curadoria reversível sem apagar históricos.
 
 ## 🏗️ Tech Stack
 

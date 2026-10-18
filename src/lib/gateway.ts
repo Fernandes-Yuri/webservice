@@ -710,20 +710,9 @@ export async function deleteGroceryIngredient(
 }
 
 // Central editorial de embalagens e cotações: transporte somente no servidor.
-export async function groceryRetailGateway(action: 'list' | 'save' | 'compare', payload?: unknown): Promise<unknown> {
-  const path = action === 'compare' ? '/api/catalog/grocery/basket-comparison' : '/api/admin/grocery/retail'
+export async function groceryRetailGateway(action: 'list' | 'save', payload?: unknown): Promise<unknown> {
+  const path = '/api/admin/grocery/retail'
   return gatewayFetch(path, action === 'list' ? { cache: 'no-store' } : {
-    method: action === 'save' ? 'PUT' : 'POST', body: JSON.stringify(payload),
+    method: 'PUT', body: JSON.stringify(payload),
   })
-}
-
-
-export async function groceryEditorialGateway(
-  action: import('./grocery-editorial').EditorialAction, editionId?: string, payload?: unknown,
-): Promise<unknown> {
-  const root = '/api/admin/grocery/editions'
-  const suffix = action === 'preview' ? '/preview' : ['history', 'publish', 'release'].includes(action) ? '/publications' : ''
-  const path = action === 'list' || action === 'create' ? root : `${root}/${encodeURIComponent(editionId || '')}${suffix}`
-  const method = ['create', 'publish'].includes(action) ? 'POST' : ['save', 'release'].includes(action) ? 'PUT' : 'GET'
-  return gatewayFetch(path, method === 'GET' ? { cache: 'no-store' } : { method, body: JSON.stringify(payload) })
 }
