@@ -16,7 +16,7 @@ export type RetailSnapshot = {
   cards: RetailCard[]; markets: RetailMarket[]
   ingredients: { slug: string; name: string; unit: 'kg' | 'L' | 'un'; group?: string; minimum?: number; step?: number; grams_per_unit?: number | null; active?: boolean }[]
 }
-export type RetailMutation = { kind: 'card' | 'card_with_ingredient' | 'market' | 'quote' | 'remove_quote'; payload: Record<string, unknown> }
+export type RetailMutation = { kind: 'food' | 'card' | 'card_with_ingredient' | 'market' | 'quote' | 'remove_quote'; payload: Record<string, unknown> }
 export type BasketRanking = {
   market_id: string; market_name: string; market_logo_url: string; website_url: string
   total_brl: RetailNumber; missing_items_count: number; is_best_deal: boolean; savings_vs_highest_brl: RetailNumber

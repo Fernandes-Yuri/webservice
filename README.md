@@ -303,3 +303,15 @@ pack e não estende as datas de validade dos preços da edição. A mesma ediç�
 conter composições diferentes para cada período. O seletor mantém as quantidades
 para revisão; não multiplica uma cesta semanal pronta. As fichas de produto e
 ofertas continuam compartilhadas entre os períodos, sem duplicar o catálogo.
+
+### Cadastro único de alimentos
+
+O formulário pede nome, categoria, conteúdo/unidade da embalagem, nutrientes, foto
+opcional e preço de referência. Mercado e data são preenchidos no mesmo formulário
+quando há pesquisa. Um único salvamento usa a operação `food` da API, que cria ou
+atualiza o vínculo interno automaticamente. Não há segunda ficha de ingrediente,
+grupo, passo de compra, quantidade mínima ou unidade da despensa para preencher.
+
+A embalagem é a fonte do conteúdo comercial. Conversões da mesma dimensão ficam no
+sistema (900 ml correspondem a 0,9 L); peso e volume exigem densidade conhecida.
+Vínculos históricos com receitas, sinônimos e metadados físicos são preservados.
