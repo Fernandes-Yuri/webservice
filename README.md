@@ -315,3 +315,17 @@ grupo, passo de compra, quantidade mínima ou unidade da despensa para preencher
 A embalagem é a fonte do conteúdo comercial. Conversões da mesma dimensão ficam no
 sistema (900 ml correspondem a 0,9 L); peso e volume exigem densidade conhecida.
 Vínculos históricos com receitas, sinônimos e metadados físicos são preservados.
+
+### Sugestão de composição nutricional
+
+No cadastro, **Sugerir nutrientes** pesquisa a TACO/NEPA-UNICAMP e calcula os valores
+médios para a embalagem. O operador escolhe o alimento no estado correto, confere a
+prévia e usa **Conferi, usar estes valores**. A gravação só ocorre em **Salvar alimento**.
+Fonte/edição e base de cálculo ficam registradas com os nutrientes. Ajustes manuais
+continuam disponíveis e são identificados como alterações da sugestão.
+
+A fonte inicial é a planilha oficial da TACO, 4ª edição (2011), com 597 referências:
+https://nepa.unicamp.br/publicacoes/ . Dados ausentes, não aplicáveis e em traços não
+são inventados como zero. Líquidos exigem densidade conhecida ou peso comestível;
+embalagens em unidades exigem peso quando não há conversão conhecida. A estimativa
+para óleo de soja usa 0,92 g/ml com aproximação e fonte visíveis na prévia.

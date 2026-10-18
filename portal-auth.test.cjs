@@ -982,3 +982,53 @@ test('cadastro único salva alimento e fonte juntos sem uma segunda ficha de ing
   assert.equal(response.status, 200)
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].payload)), body)
 })
+
+
+test('sugestão nutricional exige sessão e valida conteúdo sem escrever no catálogo', async () => {
+  const calls = []
+  const mocks = {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: false }) },
+    '@/lib/gateway': { groceryNutritionSuggestions: async params => { calls.push(params); return { candidates: [] } } },
+    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 503, message: 'Indisponível' }) },
+  }
+  const make = query => new Request('http://localhost/api/admin/grocery-nutrition-suggestions?' + query)
+  const unauthorized = load('src/lib/grocery-nutrition-route.ts', mocks)
+  assert.equal((await unauthorized.groceryNutritionRoute(make('q=Óleo&amount=900&unit=ml'))).status, 401)
+  assert.equal(calls.length, 0)
+  mocks['@/lib/adminAuth'] = { verifyAdminSessionToken: async () => ({ valid: true }) }
+  const route = load('src/lib/grocery-nutrition-route.ts', mocks)
+  for (const query of ['q=a&amount=900&unit=ml', 'q=óleo&amount=NaN&unit=ml', 'q=óleo&amount=900&unit=L', 'q=ovo&amount=1.5&unit=un', 'q=leite&amount=1000&unit=ml&total_grams=0']) {
+    assert.equal((await route.groceryNutritionRoute(make(query))).status, 422)
+  }
+  assert.equal(calls.length, 0)
+  const response = await route.groceryNutritionRoute(make('q=Óleo%20de%20Soja&amount=900&unit=ml'))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { q: 'Óleo de Soja', amount: '900', unit: 'ml' })
+})
+
+
+test('referência nutricional detecta troca de embalagem e ajustes manuais', () => {
+  const { referenceIsStale, referenceWasEdited } = load('src/lib/grocery-nutrition-reference.ts', {})
+  const fact = { key: 'fat', label: 'Gorduras', unit: 'g', value: 828, reference: { package_amount: 900, package_unit: 'ml', query_name: 'Óleo de Soja', nutrient_unit: 'g', suggested_value: 828 } }
+  assert.equal(referenceIsStale([fact], 'Óleo de Soja', 900, 'ml'), false)
+  assert.equal(referenceIsStale([fact], 'Óleo de Soja', 1000, 'ml'), true)
+  assert.equal(referenceIsStale([fact], 'Leite', 900, 'ml'), true)
+  assert.equal(referenceIsStale([fact], 'Óleo de Soja', 900, 'g'), true)
+  assert.equal(referenceWasEdited(fact), false)
+  assert.equal(referenceWasEdited({ ...fact, value: 827 }), true)
+  assert.equal(referenceWasEdited({ ...fact, unit: 'mg' }), true)
+  assert.equal(referenceIsStale([{ key: 'fat', value: 10 }], 'Óleo', 900, 'ml'), false)
+})
+
+
+test('gateway encaminha busca de composição em rota fixa com caracteres codificados', async () => {
+  const calls = []
+  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ candidates: [] }) } })
+  await gateway.groceryNutritionSuggestions({ q: 'Óleo de Soja', amount: '900', unit: 'ml' })
+  const url = new URL(calls[0].url)
+  assert.equal(url.pathname, '/api/admin/grocery/nutrition-suggestions')
+  assert.equal(url.searchParams.get('q'), 'Óleo de Soja')
+  assert.equal(url.searchParams.get('amount'), '900')
+  assert.equal(calls[0].init.cache, 'no-store')
+})
