@@ -968,3 +968,17 @@ test('CSV de fibras distingue ausente e zero e mantém a informação na coleta 
   assert.equal(plan.rows[0].payload.fiber_g,12.5)
   assert.equal(plan.rows[0].payload.image_url,'https://a.test/nova.jpg')
 })
+
+
+test('cadastro único salva alimento e fonte juntos sem uma segunda ficha de ingrediente', async () => {
+  const calls = []
+  const route = load('src/lib/grocery-retail-route.ts', {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
+    '@/lib/gateway': { groceryRetailGateway: async (action, payload) => { calls.push({ action, payload }); return {} } },
+    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 422, message: 'Inválido' }) },
+  })
+  const body = { kind: 'food', payload: { card: { id: 'oleo-900', name: 'Óleo de Soja', category: 'Óleos vegetais', package_net_value: 900, package_unit: 'ml', price_avg: 9.9 }, reference: { market_id: 'fonte', last_updated: '2026-10-18T00:00:00Z' } } }
+  const response = await route.groceryRetailRoute(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), 'save')
+  assert.equal(response.status, 200)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].payload)), body)
+})
