@@ -119,10 +119,6 @@ function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred }: {
         if (await saveProduct(mutation)) { view.actions.reload(); setSelection({ ingredientSlug: payload.linked_ingredient_slug as string | null, cardId: payload.id as string }) }
       }} /></div></section>
 
-      {selectedCard && <button className={buttonClass + (selectedCard.active ? ' text-red-700' : ' text-emerald-800')} disabled={busy} onClick={async () => {
-        const { markets: _markets, ...payload } = selectedCard; void _markets
-        await saveProduct({ kind: 'food', payload: { card: { ...payload, active: !selectedCard.active } } })
-      }}>{selectedCard.active ? 'Retirar produto do catálogo' : 'Reativar produto'}</button>}
       {selectedCard && <p className="text-xs text-slate-500">Listas e históricos existentes são preservados. O app consulta o catálogo atualizado.</p>}
     </section>}
     {!view.loading && !view.error && !visible.length && <p className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">Nenhum item corresponde aos filtros.</p>}
