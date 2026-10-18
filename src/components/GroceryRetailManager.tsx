@@ -118,7 +118,7 @@ function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred }: {
       {linkedCards.length > 0 && <div className="flex flex-wrap gap-2">{linkedCards.map(card => <button key={card.id} className={buttonClass} aria-pressed={selectedCard?.id === card.id} disabled={busy} onClick={() => setSelection({ ingredientSlug: selection.ingredientSlug, cardId: card.id })}>{card.name} • {packageLabel(card)}{!card.active ? ' (inativo)' : ''}</button>)}{selectedIngredient && <button className={buttonClass} onClick={() => setSelection({ ingredientSlug: selectedIngredient.slug, cardId: null, creating: true })}>Adicionar outra embalagem</button>}</div>}
       <section className="rounded-xl border border-slate-200 p-4"><h4 className="font-bold">Cadastro do alimento</h4><div className="mt-4"><CardForm key={selectedCard?.id || `new:${selection.ingredientSlug || ''}`} card={selectedCard} ingredient={selectedIngredient} markets={catalog.markets.filter(m => m.active)} busy={busy} onSave={async (payload, reference) => {
         const mutation: RetailMutation = { kind: 'food', payload: { card: payload, ...(reference ? { reference } : {}) } }
-        if (await saveProduct(mutation)) { view.actions.reload(); setSelection({ ingredientSlug: payload.linked_ingredient_slug as string | null, cardId: payload.id as string }) }
+        if (await saveProduct(mutation)) { setSelection(null); view.actions.reload() }
       }} /></div></section>
 
       {selectedCard && <p className="text-xs text-slate-500">Listas e históricos existentes são preservados. O app consulta o catálogo atualizado.</p>}
