@@ -5,6 +5,8 @@ import Image from 'next/image'
 import { ExternalLink, Plus, RefreshCw, Search } from 'lucide-react'
 import GroceryPriceManager, { type IngredientCatalogView } from './GroceryPriceManager'
 import GroceryTransferPanel from './GroceryTransferPanel'
+import GroceryNutritionAssistant from './GroceryNutritionAssistant'
+import { referenceIsStale, referenceWasEdited } from '@/lib/grocery-nutrition-reference'
 import { buildCatalog, packageLabel, type CatalogEntry } from '@/lib/grocery-catalog'
 import type { GroceryIngredient } from '@/lib/gateway'
 import type { NutritionFact, RetailCard, RetailMarket, RetailMutation, RetailSnapshot } from '@/lib/grocery-retail'
@@ -163,8 +165,12 @@ function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCa
   const latest = card?.markets[0]
   const [marketId, setMarketId] = useState(latest?.market_id || '')
   const [researchDate, setResearchDate] = useState(latest?.last_updated.slice(0,10) || new Date().toISOString().slice(0,10))
+  const referenced = facts.find(fact => fact.reference)?.reference
+  const staleReference = referenceIsStale(facts, form.name, number(form.package_net_value), form.package_unit)
+  const editedReference = facts.some(referenceWasEdited)
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (staleReference) return
     const payload: Record<string, unknown> = { ...form }
     payload.clinical_tags = defaultClinicalTags
     payload.fiber_g = form.fiber_g.trim() ? number(form.fiber_g) : null
@@ -203,10 +209,14 @@ function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCa
 
     </fieldset>
 
-    <fieldset disabled={busy} className="rounded-xl border border-slate-200 p-4"><legend className="px-1 text-sm font-bold">Informação nutricional da embalagem inteira</legend><p className="mb-3 text-xs text-slate-600">Informe os valores do alimento no estado em que é vendido. Adicione os nutrientes que o rótulo trouxer e remova os que não quiser manter.</p><div className="space-y-2">{facts.map((fact, index) => <div key={fact.key} className="grid grid-cols-[1fr_5rem_7rem_auto] items-end gap-2"><Field label="Nutriente"><input required className={inputClass} value={fact.label} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, label: e.target.value } : f))} /></Field><Field label="Unidade"><input required className={inputClass} value={fact.unit} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, unit: e.target.value } : f))} /></Field><Field label="Valor"><input required min="0" inputMode="decimal" className={inputClass} value={fact.value} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, value: e.target.value } : f))} /></Field><button type="button" className={buttonClass} aria-label={`Excluir ${fact.label}`} onClick={() => setFacts(facts.filter((_,i) => i !== index))}>Excluir</button></div>)}</div><button type="button" className={buttonClass + ' mt-3'} onClick={() => setFacts([...facts, { key: `nutriente-${crypto.randomUUID()}`, label: '', unit: 'g', value: 0 }])}><Plus size={15}/>Adicionar nutriente</button></fieldset>
+    <fieldset disabled={busy} className="rounded-xl border border-slate-200 p-4"><legend className="px-1 text-sm font-bold">Informação nutricional da embalagem inteira</legend><p className="mb-3 text-xs text-slate-600">Use uma referência média ou preencha conforme o rótulo. Os valores abaixo correspondem à embalagem inteira.</p>
+      <GroceryNutritionAssistant key={`${form.name}|${form.package_net_value}|${form.package_unit}`} name={form.name} amount={number(form.package_net_value)} unit={form.package_unit} disabled={busy} onApply={setFacts} />
+      {referenced && <div className="mb-3 rounded-xl bg-slate-50 p-3 text-sm"><p>Base: {referenced.food_name} • <a className="underline" href={referenced.source_url} target="_blank" rel="noopener noreferrer">{referenced.source_name}</a> • {referenced.source_version}.</p><p>{editedReference ? 'Valores ajustados manualmente após a sugestão.' : 'Valores médios calculados a partir da referência conferida.'}</p><button type="button" className={buttonClass + ' mt-2'} disabled={busy} onClick={() => setFacts(facts.map(f => { const { reference: _reference, ...manual } = f; void _reference; return manual }))}>Usar preenchimento manual</button></div>}
+      {staleReference && <p role="alert" className="mb-3 text-sm text-amber-900">O alimento ou a embalagem mudou. Recalcule e confira a sugestão, ou escolha o preenchimento manual antes de salvar.</p>}
+      <details open={!referenced} className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-semibold">Revisar ou ajustar nutrientes ({facts.length})</summary><div className="mt-3 space-y-2">{facts.map((fact, index) => <div key={fact.key} className="grid grid-cols-[1fr_5rem_7rem_auto] items-end gap-2"><Field label="Nutriente"><input required className={inputClass} value={fact.label} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, label: e.target.value } : f))} /></Field><Field label="Unidade"><input required className={inputClass} value={fact.unit} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, unit: e.target.value } : f))} /></Field><Field label="Valor"><input required min="0" inputMode="decimal" className={inputClass} value={fact.value} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, value: e.target.value } : f))} /></Field><button type="button" className={buttonClass} aria-label={`Excluir ${fact.label}`} onClick={() => setFacts(facts.filter((_,i) => i !== index))}>Excluir</button></div>)}</div><button type="button" className={buttonClass + ' mt-3'} onClick={() => setFacts([...facts, { key: `nutriente-${crypto.randomUUID()}`, label: '', unit: 'g', value: 0 }])}><Plus size={15}/>Adicionar nutriente</button></details></fieldset>
     <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.active} disabled={busy} onChange={e => setForm({ ...form, active: e.target.checked })} />Disponível no catálogo</label>
     <p className="text-xs text-slate-500">Escolha uma embalagem adequada ao período e ao número de pessoas. O preço observado é registrado com fonte e data para estimativa. Embalagens maiores não substituem automaticamente esta seleção.</p>
-    <button disabled={busy} className={primaryClass} type="submit">{busy ? 'Salvando...' : 'Salvar alimento'}</button>
+    <button disabled={busy || staleReference} className={primaryClass} type="submit">{busy ? 'Salvando...' : 'Salvar alimento'}</button>
   </form>
 }
 

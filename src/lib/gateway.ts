@@ -716,3 +716,10 @@ export async function groceryRetailGateway(action: 'list' | 'save', payload?: un
     method: 'PUT', body: JSON.stringify(payload),
   })
 }
+
+
+/** Busca referências nutricionais atribuídas, sem alterar o catálogo. */
+export async function groceryNutritionSuggestions(params: { q: string; amount: string; unit: string; total_grams?: string }): Promise<unknown> {
+  const query = new URLSearchParams(params)
+  return gatewayFetch('/api/admin/grocery/nutrition-suggestions?' + query.toString(), { cache: 'no-store' })
+}
