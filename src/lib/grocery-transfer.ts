@@ -1,4 +1,5 @@
 import type { NutritionFact, RetailCard, RetailSnapshot } from './grocery-retail'
+import { referenceIsStale } from './grocery-nutrition-reference'
 import type { EditionQuote, EditionSnapshot } from './grocery-editorial'
 
 export type TransferKind = 'catalog' | 'offers'
@@ -13,7 +14,7 @@ export type TransferPlan = { rows: TransferRow[]; errors: { line: number; messag
 export const columnsFor = (kind: TransferKind) => kind === 'catalog' ? CATALOG_COLUMNS : OFFER_COLUMNS
 const FACT_MIRRORS: Record<string, string> = { calories: 'kcal_per_package', carbohydrates: 'carbs_g', protein: 'protein_g', fat: 'fat_g', fiber: 'fiber_g' }
 function normalizedFacts(card: RetailCard): NutritionFact[] {
-  if (Array.isArray(card.nutrition_facts)) return card.nutrition_facts.map(f => ({ key: f.key, label: f.label, unit: f.unit, value: Number(f.value) }))
+  if (Array.isArray(card.nutrition_facts)) return card.nutrition_facts.map(f => ({ ...f, value: Number(f.value) }))
   return [
     { key: 'calories', label: 'Calorias', unit: 'kcal', value: Number(card.kcal_per_package) },
     { key: 'carbohydrates', label: 'Carboidratos', unit: 'g', value: Number(card.carbs_g) },
@@ -21,6 +22,18 @@ function normalizedFacts(card: RetailCard): NutritionFact[] {
     { key: 'fat', label: 'Gorduras', unit: 'g', value: Number(card.fat_g) },
     ...(card.fiber_g == null ? [] : [{ key: 'fiber', label: 'Fibras alimentares', unit: 'g', value: Number(card.fiber_g) }]),
   ]
+}
+function validateReference(value: unknown): NonNullable<NutritionFact['reference']> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Referência nutricional inválida.')
+  const ref = value as Record<string, unknown>
+  for (const key of ['food_id', 'food_name', 'source_name', 'source_version', 'source_url', 'nutrient_key', 'nutrient_unit', 'package_unit']) {
+    if (typeof ref[key] !== 'string' || !ref[key]) throw new Error('Referência nutricional incompleta.')
+  }
+  for (const key of ['basis_g', 'value_per_100g', 'suggested_value', 'package_amount', 'package_mass_g']) {
+    if (typeof ref[key] !== 'number' || !Number.isFinite(ref[key]) || Number(ref[key]) < 0) throw new Error('Referência nutricional com medida inválida.')
+  }
+  if (!['g', 'ml', 'un'].includes(String(ref.package_unit))) throw new Error('Unidade da referência nutricional inválida.')
+  return value as NonNullable<NutritionFact['reference']>
 }
 function canonicalPackageDisplay(value: unknown, unit: unknown): string {
   return Number.isFinite(Number(value)) && Number(value) > 0 && ['g', 'ml', 'un'].includes(String(unit))
@@ -172,13 +185,14 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
               const value = typeof item.value === 'number' ? item.value : Number.NaN
               if (!Number.isFinite(value) || value < 0 || value > 9999999999.99) throw new Error(`nutrientes_json[${index}].value: informe um número não negativo válido.`)
               keys.add(item.key)
-              return { key: item.key, label: item.label.trim(), unit: item.unit.trim(), value }
+              return { key: item.key, label: item.label.trim(), unit: item.unit.trim(), value, ...(item.reference ? { reference: validateReference(item.reference) } : {}) }
             })
             payload.nutrition_facts = normalized
             payload.kcal_per_package = 0; payload.carbs_g = 0; payload.protein_g = 0; payload.fat_g = 0; payload.fiber_g = null
             for (const fact of normalized) if (FACT_MIRRORS[fact.key]) payload[FACT_MIRRORS[fact.key]] = fact.value
             if (!keys.has('fiber')) payload.fiber_g = null
           }
+          if (referenceIsStale(payload.nutrition_facts as NutritionFact[], String(payload.name), Number(payload.package_net_value), String(payload.package_unit))) throw new Error('A referência nutricional não corresponde ao nome, conteúdo ou unidade da embalagem. Recalcule os nutrientes antes de importar.')
           // Every item in this curated catalog is intended for both condition-specific storefronts.
           payload.clinical_tags = DEFAULT_CLINICAL_TAGS
           for (const [field, label, max] of [['name','nome',200],['category','categoria',100],['package_display','embalagem',100],['package_unit','unidade_embalagem',2]] as const) textRequired(payload, field, label, max)
@@ -191,7 +205,7 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
           if (payload.linked_ingredient_slug) {
             const ingredient = catalog.ingredients.find(i => i.slug === payload.linked_ingredient_slug)
             if (!ingredient) throw new Error('ingrediente_slug não cadastrado. Cadastre o ingrediente ou corrija seu identificador.')
-            if (ingredient.unit !== ({ g: 'kg', ml: 'L', un: 'un' }[String(payload.package_unit)])) throw new Error('Unidade da embalagem incompatível com o ingrediente vinculado.')
+            if (catalog.cards.some(c => c.id !== id && c.linked_ingredient_slug === payload.linked_ingredient_slug && c.package_unit !== payload.package_unit)) throw new Error('Este alimento tem outras embalagens em outra unidade. Ajuste essas embalagens antes de mudar a medida.')
           }
         } else {
           if (values.semana_id !== edition!.edition.id) throw new Error('semana_id não corresponde à semana selecionada.')

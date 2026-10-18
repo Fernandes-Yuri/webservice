@@ -653,7 +653,7 @@ function transferFixture() {
   const edition = {edition:{id:'week1',revision:1}, quotes:[quote], packs:[]}
   return {card,catalog,quote,edition}
 }
-function transferLib() { return load('src/lib/grocery-transfer.ts') }
+function transferLib() { return load('src/lib/grocery-transfer.ts', { './grocery-nutrition-reference': load('src/lib/grocery-nutrition-reference.ts', {}) }) }
 
 test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças nem perda nutricional', () => {
   const lib=transferLib(), {catalog,edition}=transferFixture()
@@ -725,13 +725,13 @@ test('CSV preserva células vazias e exige dados completos para produto novo', (
   assert.deepEqual(Array.from(clear.rows[0].payload.nutrition_facts),[])
 })
 
-test('CSV rejeita formato antigo, coluna desconhecida, duplicata, unidade incompatível e aspas abertas', () => {
+test('CSV rejeita formato antigo, coluna desconhecida, duplicata, unidade inválida e aspas abertas', () => {
   const lib=transferLib(),{catalog}=transferFixture(), csv=lib.exportCatalog(catalog.cards)
   for (const bad of [
     'slug,price\narroz,4.29', csv.replace('versao_modelo','coluna_ignorada'),
     csv.replace('"2"','"1"'),
     lib.exportCatalog([catalog.cards[0],catalog.cards[0]]),
-    lib.exportCatalog([{...catalog.cards[0],package_unit:'ml'}]),
+    lib.exportCatalog([{...catalog.cards[0],package_unit:'L'}]),
     lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[{"key":"protein","label":"Proteínas","unit":"g","value":-1}]'}]),
     lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'not-json'}]),
     csv+'"aspas abertas', lib.writeCsv(lib.CATALOG_COLUMNS,[]),
@@ -815,10 +815,10 @@ test('importação CSV renomeia o ingrediente vinculado pelo ID e sincroniza sua
   const applied=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
   assert.equal(applied.data.result.status,'complete')
   assert.equal(f.writes.length,1)
-  assert.equal(f.writes[0].kind,'card_with_ingredient')
+  assert.equal(f.writes[0].kind,'food')
   assert.equal(f.writes[0].payload.card.id,'rice1')
   assert.equal(f.writes[0].payload.card.name,'Arroz Integral')
-  assert.deepEqual(JSON.parse(JSON.stringify(f.writes[0].payload.ingredient)),{slug:'arroz',changes:{name:'Arroz Integral'}})
+  assert.equal(f.writes[0].payload.card.linked_ingredient_slug,'arroz')
 })
 
 test('rota CSV relata linhas confirmadas quando a gravação é interrompida',async()=>{
@@ -1031,4 +1031,24 @@ test('gateway encaminha busca de composição em rota fixa com caracteres codifi
   assert.equal(url.searchParams.get('q'), 'Óleo de Soja')
   assert.equal(url.searchParams.get('amount'), '900')
   assert.equal(calls[0].init.cache, 'no-store')
+})
+
+
+test('CSV preserva origem nutricional e rejeita referência desatualizada após mudar unidade', () => {
+  const {catalog,card}=transferFixture(), lib=transferLib()
+  const reference={food_id:'TACO:2',food_name:'Arroz, integral, cru',source_name:'TACO',source_version:'4',source_url:'https://nepa.unicamp.br/publicacoes/',basis_g:100,value_per_100g:358,suggested_value:3580,nutrient_key:'calories',nutrient_unit:'kcal',package_amount:1000,package_unit:'g',package_mass_g:1000,density_g_per_ml:null,density_source_url:null,query_name:card.name,reviewed_at:'2026-10-18T00:00:00Z'}
+  const withReference={...card,nutrition_facts:card.nutrition_facts.map(f => f.key === 'calories' ? {...f,reference} : f)}
+  const current={...catalog,cards:[withReference]}
+  const roundtrip=lib.planTransfer('catalog',lib.exportCatalog(current.cards),current,null)
+  assert.equal(roundtrip.errors.length,0)
+  assert.equal(roundtrip.rows[0].action,'unchanged')
+  assert.deepEqual(JSON.parse(JSON.stringify(roundtrip.rows[0].payload.nutrition_facts[0].reference)),reference)
+  const changed=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:card.id,unidade_embalagem:'un',conteudo_embalagem:20}])
+  assert.match(lib.planTransfer('catalog',changed,current,null).errors[0].message,/Recalcule/)
+  const manual=lib.planTransfer('catalog',changed,catalog,null)
+  assert.equal(manual.errors.length,0)
+  assert.equal(manual.rows[0].payload.package_unit,'un')
+  assert.equal(manual.rows[0].payload.package_net_value,20)
+  const siblings={...catalog,cards:[card,{...card,id:'rice5'}]}
+  assert.match(lib.planTransfer('catalog',changed,siblings,null).errors[0].message,/outras embalagens/)
 })
