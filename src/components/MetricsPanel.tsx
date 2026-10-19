@@ -69,7 +69,7 @@ const actionLabels: Record<string, string> = {
 const channelLabels: Record<string, string> = {
   app: 'Aplicativo',
   push: 'Notificação push',
-  whatsapp: 'WhatsApp',
+  whatsapp: 'WhatsApp (encerrado)',
   voice: 'Voz',
   manual: 'Registro manual',
 }
