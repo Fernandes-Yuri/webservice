@@ -97,8 +97,8 @@ const ALLOWED_CATEGORIES = new Set([
  * POST /api/feedback — Cria novo feedback (chamado pelo app Android)
  *
  * D-WS1/T-13: delega a criação ao gateway via POST /api/sync/feedback,
- * que replica na tabela 'feedbacks' do gateway. A tabela local em db.ts
- * permanece por convenção do init, mas não é mais scritiva.
+ * que grava na tabela 'feedbacks' do gateway. O portal não tem tabela
+ * local: `src/lib/db.ts` foi removido junto com o acesso direto à base.
  */
 export async function POST(request: Request) {
   try {
