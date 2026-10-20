@@ -334,3 +334,11 @@ https://nepa.unicamp.br/publicacoes/ . Dados ausentes, não aplicáveis e em tra
 são inventados como zero. Líquidos exigem densidade conhecida ou peso comestível;
 embalagens em unidades exigem peso quando não há conversão conhecida. A estimativa
 para óleo de soja usa 0,92 g/ml com aproximação e fonte visíveis na prévia.
+
+## Painel editorial das clínicas
+
+`/dashboard/editorial` permite criar notícias e artigos sem alterar a codebase: título, slug, resumo/SEO, categoria, conteúdo, capa por upload ou URL, crédito/descrição da imagem, autoria, revisão, fontes, prévia, salvamento e publicação/retirada. Os recursos disponíveis vêm de `/api/admin/editorial/session`; o portal nunca decide quem pode publicar. As mutações usam a sessão verificada e a identidade assinada da ponte existente para o gateway. Nenhuma credencial de banco ou serviço é fornecida ao navegador.
+
+Cadastro mantém TOTP mestre obrigatório validado na gateway e aceita qualquer e-mail autorizado pelo código. Novas contas recebem permissão editorial; contas existentes precisam de autorização explícita no banco/gestão de acessos. `superadmin` administra redação/publicação/revogação. Uma conta de redação só acessa seus rascunhos; publicar exige permissão de publicador. O TOTP pessoal de login continua separado da autorização mestre de cadastro. Nenhuma chave TOTP é exibida pelo painel editorial.
+
+A API do gateway preserva a versão pública ao salvar alterações, controla versões concorrentes, registra auditoria e valida revisão/fontes. O conteúdo público fica em `https://clinicas.bragasaude.online/noticias`, renderizado no domínio das clínicas com sitemap automático. Deploy do gateway e migration 067 devem preceder a liberação deste painel. Imagens enviadas ficam privadas até referenciadas por uma versão publicada; a prévia do rascunho apresenta descrição e crédito da capa.
