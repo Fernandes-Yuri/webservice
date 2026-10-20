@@ -18,6 +18,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  robots: { index: false, follow: false },
   title: "BragaSaúde — Painel Administrativo",
   description: "Painel de gestão operacional e monitoramento da plataforma BragaSaúde",
 };

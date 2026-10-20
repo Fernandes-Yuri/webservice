@@ -1089,3 +1089,32 @@ test('CSV importa preço observado, mercado, link e data pelo cadastro único e 
     assert.ok(lib.planTransfer('catalog',bad,f.catalog,null).errors.length)
   }
 })
+
+test('editorial exige sessão e limita os caminhos à API editorial', async () => {
+  let calls = 0
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async () => { calls++; return {} }
+  const route = load('src/app/api/admin/editorial/[[...path]]/route.ts', mocks)
+  for (const path of [['..', 'delete-user-data'], ['articles', 'outro-id'], ['other']]) {
+    const response = await route.GET(new Request('http://localhost'), { params: Promise.resolve({ path }) })
+    assert.equal(response.status, 404)
+  }
+  assert.equal(calls, 0)
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({ valid: false })
+  const denied = load('src/app/api/admin/editorial/[[...path]]/route.ts', mocks)
+  assert.equal((await denied.GET(new Request('http://localhost'), { params: Promise.resolve({ path: ['articles'] }) })).status, 401)
+})
+
+test('editorial encaminha identidade da sessão e preserva recusa de publicação', async () => {
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    assert.equal(email, 'a@example.test')
+    assert.equal(path, '/api/admin/editorial/articles/00000000-0000-0000-0000-000000000000')
+    assert.deepEqual(JSON.parse(init.body), { version: 2, action: 'publish' })
+    throw new mocks['@/lib/gateway'].ModerationError(403, 'Somente publicadores podem publicar.')
+  }
+  const route = load('src/app/api/admin/editorial/[[...path]]/route.ts', mocks)
+  const response = await route.POST(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ version: 2, action: 'publish' }) }), { params: Promise.resolve({ path: ['articles', '00000000-0000-0000-0000-000000000000'] }) })
+  assert.equal(response.status, 403)
+  assert.equal((await response.json()).message, 'Somente publicadores podem publicar.')
+})
