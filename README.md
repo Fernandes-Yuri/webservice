@@ -15,8 +15,8 @@
 > removida; `src/lib/db.ts` não existe mais e nenhum código do portal fala
 > com a base diretamente.)*
 >
-> Decisão do fundador (20/09/2026): como ainda não há volume de
-> reclamações/sugestões, manter este serviço offline é o custo correto.
+> A decisão de 20/09/2026 de manter o serviço offline foi superada pela
+> homologação online de 15/10/2026, descrita abaixo.
 
 ## Ambiente atual: homologação online
 
@@ -77,11 +77,11 @@ webservice/
 │   │   ├── recover-password/       # recuperação autorizada pelo TOTP mestre
 │   │   ├── api/
 │   │   │   ├── auth/               # login-step1/step2 (2FA), register, session, totp/* (enroll/confirm/disable/status)
-│   │   │   ├── feedback/           # GET/PATCH via gateway; POST direto (Frente 3 pendente), export
+│   │   │   ├── feedback/           # GET/PATCH e export via gateway; POST via gateway com identidade do titular
 │   │   │   └── admin/              # delete-user-data (LGPD), blocked-ips (GET via gateway)
 │   │   └── layout.tsx / page.tsx
 │   ├── components/                 # FeedbackManager, MetricsPanel, TurnstileWidget, UI
-│   └── lib/                        # gateway (HTTP+token), db, adminAuth (HMAC), security, totp…
+│   └── lib/                        # gateway (HTTP+token), adminAuth (HMAC), security, totp…
 ├── middleware.ts                   # rate limit + blocklist + matcher
 ├── next.config.ts                  # headers de segurança (CSP, HSTS…)
 ├── Dockerfile                      # multi-stage standalone
