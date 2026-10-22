@@ -151,8 +151,8 @@ function defaultFacts(): NutritionFact[] { return [
   { key: 'fiber', label: 'Fibras alimentares', unit: 'g', value: 0 },
 ] }
 function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCard; ingredient?: GroceryIngredient | null; markets: RetailMarket[]; busy: boolean; onSave: (payload: Record<string, unknown>, reference?: { market_id: string; last_updated: string }) => Promise<void> }) {
-  const [form, setForm] = useState<CardDraft>(() => card ? { ...card, package_net_value: String(card.package_net_value), kcal_per_package: String(card.kcal_per_package), carbs_g: String(card.carbs_g), protein_g: String(card.protein_g), fat_g: String(card.fat_g), fiber_g: card.fiber_g == null ? '' : String(card.fiber_g), price_avg: String(card.price_avg) } : {
-      id: `produto-${crypto.randomUUID()}`, name: ingredient?.name || '', category: ingredient?.group || '', image_url: '', package_display: '', package_net_value: ingredient ? (ingredient.unit === 'un' ? '1' : '1000') : '', package_unit: ingredient?.unit === 'L' ? 'ml' : ingredient?.unit === 'un' ? 'un' : 'g', kcal_per_package: '', carbs_g: '0', protein_g: '0', fat_g: '0', fiber_g: '', nutrition_facts: defaultFacts(), price_avg: '', linked_ingredient_slug: ingredient?.slug || null, clinical_tags: defaultClinicalTags, active: true,
+  const [form, setForm] = useState<CardDraft>(() => card ? { ...card, package_net_value: String(card.package_net_value), kcal_per_package: String(card.kcal_per_package), carbs_g: String(card.carbs_g), protein_g: String(card.protein_g), fat_g: String(card.fat_g), fiber_g: card.fiber_g == null ? '' : String(card.fiber_g), price_avg: String(card.price_avg), image_credit: card.image_credit || '', image_credit_url: card.image_credit_url || '' } : {
+      id: `produto-${crypto.randomUUID()}`, name: ingredient?.name || '', category: ingredient?.group || '', image_url: '', image_credit: '', image_credit_url: '', package_display: '', package_net_value: ingredient ? (ingredient.unit === 'un' ? '1' : '1000') : '', package_unit: ingredient?.unit === 'L' ? 'ml' : ingredient?.unit === 'un' ? 'un' : 'g', kcal_per_package: '', carbs_g: '0', protein_g: '0', fat_g: '0', fiber_g: '', nutrition_facts: defaultFacts(), price_avg: '', linked_ingredient_slug: ingredient?.slug || null, clinical_tags: defaultClinicalTags, active: true,
   })
   const numericFields = ['package_net_value', 'kcal_per_package', 'carbs_g', 'protein_g', 'fat_g'] as const
   const [facts, setFacts] = useState<NutritionFact[]>(() => card?.nutrition_facts?.length ? card.nutrition_facts : card ? [
@@ -172,6 +172,8 @@ function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCa
     e.preventDefault()
     if (staleReference) return
     const payload: Record<string, unknown> = { ...form }
+    payload.image_credit = form.image_credit?.trim() || null
+    payload.image_credit_url = form.image_credit_url?.trim() || null
     payload.clinical_tags = defaultClinicalTags
     payload.fiber_g = form.fiber_g.trim() ? number(form.fiber_g) : null
     // The amount and unit below define package size; keep the legacy display
@@ -205,6 +207,13 @@ function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCa
       {marketId && <Field label="Data do preço observado"><input required type="date" className={inputClass} max={new Date().toISOString().slice(0,10)} value={researchDate} onChange={e => setResearchDate(e.target.value)} /></Field>}
       <Field label="Categoria"><input required maxLength={80} value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} className={inputClass} list="retail-categories" placeholder="Laticínios & Ovos" /><datalist id="retail-categories">{['Hortifruti & Feira', 'Laticínios & Ovos', 'Carnes & Aves', 'Cereais & Grãos', 'Mercearia'].map(c => <option key={c}>{c}</option>)}</datalist></Field>
       <Field label="URL HTTPS da imagem (opcional)"><input type="url" pattern="https://.*" value={form.image_url} onChange={e => setForm({ ...form, image_url: e.target.value })} className={inputClass} placeholder="https://..." /></Field><div className="flex items-center gap-3"><Photo url={form.image_url} name={form.name || 'Prévia do produto'} size={96} /><span className="text-xs text-slate-500">Prévia da imagem que aparecerá no app. Use uma URL pública acessível.</span></div>
+      <details open={!!(form.image_credit || form.image_credit_url)} className="rounded-xl border border-slate-200 p-3 md:col-span-2">
+        <summary className="cursor-pointer text-xs font-semibold text-slate-700">Créditos e licença da imagem (opcional)</summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <Field label="Autor / licença"><input maxLength={500} value={form.image_credit || ''} onChange={e => setForm({ ...form, image_credit: e.target.value })} className={inputClass} placeholder="Ex: Autor · CC-BY-SA 4.0" /></Field>
+          <Field label="Link da fonte e licença"><input type="url" maxLength={1000} value={form.image_credit_url || ''} onChange={e => setForm({ ...form, image_credit_url: e.target.value })} className={inputClass} placeholder="https://..." /></Field>
+        </div>
+      </details>
       <div className="grid grid-cols-2 gap-3"><Field label="Peso, volume ou unidades da embalagem"><input required inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={form.package_net_value} onChange={e => setForm({ ...form, package_net_value: e.target.value })} className={inputClass} placeholder="200" /></Field><Field label="Unidade"><select className={inputClass} value={form.package_unit} onChange={e => setForm({ ...form, package_unit: e.target.value as CardDraft['package_unit'] })}><option value="g">Gramas (g)</option><option value="ml">Mililitros (ml)</option><option value="un">Unidades (un)</option></select></Field></div>
 
       {form.package_unit !== (card?.package_unit || (ingredient?.unit === 'L' ? 'ml' : ingredient?.unit === 'un' ? 'un' : 'g')) && <p className="text-sm text-amber-900 md:col-span-2">Você alterou a unidade. Confira a quantidade da embalagem e os nutrientes. Os valores não são convertidos automaticamente.</p>}

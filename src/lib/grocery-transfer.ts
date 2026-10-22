@@ -8,7 +8,7 @@ export const TRANSFER_BYTES = 10 * 1024 * 1024
 const DEFAULT_CLINICAL_TAGS = ['isDiabetesSafe', 'isHypertensionSafe']
 export const CATALOG_VERSION = '2'
 export const LEGACY_CATALOG_COLUMNS = ['versao_modelo', 'produto_id', 'ingrediente_slug', 'nome', 'categoria', 'imagem_url', 'embalagem', 'conteudo_embalagem', 'unidade_embalagem', 'nutrientes_json', 'ativo']
-export const CATALOG_COLUMNS = [...LEGACY_CATALOG_COLUMNS, 'preco_estimado', 'preco_referencia', 'mercado_id', 'mercado_nome', 'mercado_site', 'mercado_logo_url', 'preco_pesquisado_em', 'url_produto', 'atualizado_em', 'referencias_precos_json', 'situacao_cadastro']
+export const CATALOG_COLUMNS = [...LEGACY_CATALOG_COLUMNS, 'imagem_credito', 'imagem_credito_url', 'preco_estimado', 'preco_referencia', 'mercado_id', 'mercado_nome', 'mercado_site', 'mercado_logo_url', 'preco_pesquisado_em', 'url_produto', 'atualizado_em', 'referencias_precos_json', 'situacao_cadastro']
 export const OFFER_COLUMNS = ['versao_modelo', 'semana_id', 'produto_id', 'mercado_id', 'url_compra', 'preco', 'pesquisado_em', 'confirmado', 'condicoes', 'quantidade_minima', 'exige_clube']
 export type TransferRow = { line: number; key: string; name: string; action: 'create' | 'update' | 'unchanged'; payload: Record<string, unknown>; before: Record<string, unknown> | null; changes: string[]; reference?: { market_id: string; last_updated: string; price: number; product_store_url?: string | null } }
 export type TransferPlan = { rows: TransferRow[]; errors: { line: number; message: string }[] }
@@ -55,6 +55,7 @@ function catalogRow(c: RetailCard): Record<string, unknown> {
   const latest = [...c.markets].sort((a, b) => Date.parse(b.last_updated) - Date.parse(a.last_updated))[0]
   return { versao_modelo: CATALOG_VERSION, produto_id: c.id, ingrediente_slug: c.linked_ingredient_slug,
     nome: c.name, categoria: c.category, imagem_url: c.image_url,
+    imagem_credito: c.image_credit || '', imagem_credito_url: c.image_credit_url || '',
     embalagem: canonicalPackageDisplay(c.package_net_value, c.package_unit), conteudo_embalagem: Number(c.package_net_value),
     unidade_embalagem: c.package_unit, nutrientes_json: JSON.stringify(normalizedFacts(c)), ativo: c.active ? 'sim' : 'nao',
     preco_estimado: Number(c.price_avg), preco_referencia: latest ? Number(latest.price) : '',
@@ -83,7 +84,7 @@ export function exportCatalogForCompletion(cards: RetailCard[], ingredients: Ret
     let id = base, suffix = 2
     while (usedIds.has(id)) id = `${base}-${suffix++}`
     usedIds.add(id)
-    rows.push({ versao_modelo: CATALOG_VERSION, produto_id: id, ingrediente_slug: ingredient.slug, nome: ingredient.name, categoria: ingredient.group || '', unidade_embalagem: { kg: 'g', L: 'ml', un: 'un' }[ingredient.unit], ativo: ingredient.active === false ? 'nao' : 'sim', situacao_cadastro: 'preencher' })
+    rows.push({ versao_modelo: CATALOG_VERSION, produto_id: id, ingrediente_slug: ingredient.slug, nome: ingredient.name, categoria: ingredient.group || '', imagem_credito: '', imagem_credito_url: '', unidade_embalagem: { kg: 'g', L: 'ml', un: 'un' }[ingredient.unit], ativo: ingredient.active === false ? 'nao' : 'sim', situacao_cadastro: 'preencher' })
   }
   return writeCsv(CATALOG_COLUMNS, rows)
 }
@@ -121,7 +122,7 @@ function readCsv(content: string): { line: number; cells: string[] }[] {
   return rows
 }
 const numericFields = { conteudo_embalagem: 'package_net_value', preco_estimado: 'price_avg' } as const
-const cardFields = { nome: 'name', categoria: 'category', imagem_url: 'image_url', embalagem: 'package_display', unidade_embalagem: 'package_unit', ingrediente_slug: 'linked_ingredient_slug', ativo: 'active', ...numericFields } as const
+const cardFields = { nome: 'name', categoria: 'category', imagem_url: 'image_url', imagem_credito: 'image_credit', imagem_credito_url: 'image_credit_url', embalagem: 'package_display', unidade_embalagem: 'package_unit', ingrediente_slug: 'linked_ingredient_slug', ativo: 'active', ...numericFields } as const
 function decimal(text: string, label: string, max: number, allowZero = false): number {
   if (!/^\d+([.,]\d{1,2})?$/.test(text)) throw new Error(`${label}: informe um número com até duas casas, sem separador de milhar.`)
   const number = Number(text.replace(',', '.'))
@@ -142,6 +143,8 @@ function normalizeCard(card: RetailCard): Record<string, unknown> {
   const payload: Record<string, unknown> = { ...fields, nutrition_facts: normalizedFacts(card) }
   payload.package_display = canonicalPackageDisplay(payload.package_net_value, payload.package_unit)
   if (payload.fiber_g == null) payload.fiber_g = null
+  if (payload.image_credit == null) payload.image_credit = null
+  if (payload.image_credit_url == null) payload.image_credit_url = null
   for (const key of Object.values(numericFields)) payload[key] = Number(payload[key])
   for (const key of Object.values(FACT_MIRRORS)) if (key !== 'fiber_g') payload[key] = Number(payload[key] || 0)
   if (payload.fiber_g != null) payload.fiber_g = Number(payload.fiber_g)
@@ -175,11 +178,15 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
         if (kind === 'catalog') {
           const existing = catalog.cards.find(c => c.id === id)
           before = existing ? normalizeCard(existing) : null
-          payload = before ? { ...before } : { id, linked_ingredient_slug: null, clinical_tags: [], fiber_g: null, nutrition_facts: [], price_avg: 0 }
+          payload = before ? { ...before } : { id, linked_ingredient_slug: null, clinical_tags: [], fiber_g: null, image_credit: null, image_credit_url: null, nutrition_facts: [], price_avg: 0 }
           for (const [column, field] of Object.entries(cardFields)) {
             if (!values[column]) continue // Empty cells preserve existing values; new required fields are validated below.
-            if (column in numericFields) payload[field] = decimal(values[column], column, 99999999.99, column === 'preco_estimado')
+            if (column in numericFields) payload[field] = decimal(values[column], column, 99999999.99)
             else if (column === 'ativo') payload[field] = boolean(values[column], column)
+            else if (column === 'imagem_credito_url') {
+              url(values[column], 'imagem_credito_url', false)
+              payload[field] = values[column]
+            }
             else payload[field] = values[column]
           }
           // The numeric content and unit are the source of truth. Never keep a
@@ -234,6 +241,9 @@ export function planTransfer(kind: TransferKind, csv: string, catalog: RetailSna
           if (!['g','ml','un'].includes(String(payload.package_unit))) throw new Error('unidade_embalagem: use g, ml ou un.')
           if (payload.package_unit === 'un' && !Number.isInteger(payload.package_net_value)) throw new Error('Conteúdo em unidades deve ser inteiro.')
           if (payload.image_url) url(String(payload.image_url), 'imagem_url', true)
+          if (payload.image_credit && (typeof payload.image_credit !== 'string' || payload.image_credit.length > 500)) throw new Error('imagem_credito: até 500 caracteres.')
+          if (payload.image_credit_url && (typeof payload.image_credit_url !== 'string' || payload.image_credit_url.length > 1000)) throw new Error('imagem_credito_url: até 1000 caracteres.')
+          if (typeof payload.price_avg !== 'number' || !Number.isFinite(payload.price_avg) || payload.price_avg <= 0) throw new Error('preco_estimado: informe o preço real da embalagem, maior que zero. Para atualizar sem informar preço, o produto precisa já ter um preço cadastrado.')
           if (payload.linked_ingredient_slug) {
             const ingredient = catalog.ingredients.find(i => i.slug === payload.linked_ingredient_slug)
             if (!ingredient) throw new Error('ingrediente_slug não cadastrado. Cadastre o ingrediente ou corrija seu identificador.')

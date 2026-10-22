@@ -7,6 +7,7 @@ export type RetailQuote = {
 export type NutritionFact = { key: string; label: string; unit: string; value: RetailNumber; reference?: import('./grocery-nutrition-reference').NutrientReference }
 export type RetailCard = {
   id: string; name: string; category: string; image_url: string; package_display: string; updated_at?: string
+  image_credit?: string | null; image_credit_url?: string | null
   package_net_value: RetailNumber; package_unit: 'g' | 'ml' | 'un'; kcal_per_package: RetailNumber
   carbs_g: RetailNumber; protein_g: RetailNumber; fat_g: RetailNumber; fiber_g?: RetailNumber | null; price_avg: RetailNumber
   nutrition_facts: NutritionFact[]

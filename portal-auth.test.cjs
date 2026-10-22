@@ -692,7 +692,7 @@ test('CSV para preencher lista produtos e ingredientes ainda sem embalagem, pres
   assert.equal(plan.rows[0].payload.category,catalog.cards[0].category)
   assert.equal(plan.rows[0].payload.nutrition_facts.length,catalog.cards[0].nutrition_facts.length)
   assert.ok(csv.includes('"2";"pendente-aveia";"aveia";"Aveia"'))
-  const filled=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'pendente-aveia',ingrediente_slug:'aveia',nome:'Aveia',categoria:'Cereais',imagem_url:'https://example.test/aveia.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:1000,unidade_embalagem:'g',nutrientes_json:'[{"key":"calories","label":"Calorias","unit":"kcal","value":3500}]',ativo:'sim'}])
+  const filled=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'pendente-aveia',ingrediente_slug:'aveia',nome:'Aveia',categoria:'Cereais',preco_estimado:'8,50',imagem_url:'https://example.test/aveia.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:1000,unidade_embalagem:'g',nutrientes_json:'[{"key":"calories","label":"Calorias","unit":"kcal","value":3500}]',ativo:'sim'}])
   const created=lib.planTransfer('catalog',filled,{...catalog,ingredients},null)
   assert.equal(created.errors.length,0,JSON.stringify(created.errors))
   assert.equal(created.rows[0].action,'create')
@@ -1117,4 +1117,69 @@ test('editorial encaminha identidade da sessão e preserva recusa de publicaçã
   const response = await route.POST(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ version: 2, action: 'publish' }) }), { params: Promise.resolve({ path: ['articles', '00000000-0000-0000-0000-000000000000'] }) })
   assert.equal(response.status, 403)
   assert.equal((await response.json()).message, 'Somente publicadores podem publicar.')
+})
+
+
+test('CSV bloqueia lote com preço ausente ou zero antes de gravar qualquer linha', async () => {
+  for (const price of ['', '0']) {
+    const f=transferRouteFixture(),lib=f.lib
+    const valid=lib.exportCatalog([{...f.card,name:'Nome atualizado'}])
+    const invalid=lib.exportCatalog([{...f.card,id:'novo-sem-preco',linked_ingredient_slug:null,price_avg:price}])
+    const csv=valid+invalid.slice(invalid.indexOf('\r\n')+2)
+    const body={kind:'catalog',action:'preview',csv}
+    const preview=await (await f.request(body)).json()
+    assert.equal(preview.data.plan.errors.length,1)
+    assert.equal(preview.data.plan.errors[0].line,3)
+    assert.match(preview.data.plan.errors[0].message,/preco_estimado/)
+    const applied=await f.request({...body,action:'apply',digest:preview.data.digest})
+    assert.equal(applied.status,422)
+    assert.equal(f.writes.length,0)
+  }
+})
+
+
+test('CSV exporta e importa imagem_credito e imagem_credito_url preservando compatibilidade', async () => {
+  const f=transferRouteFixture(),lib=f.lib
+  const cardWithCredit={
+    ...f.card,
+    id:'card-credit',
+    image_credit:'Autor da Foto / CC-BY-SA 4.0',
+    image_credit_url:'https://commons.wikimedia.org/wiki/File:Example.jpg'
+  }
+  const csv=lib.exportCatalog([cardWithCredit])
+  assert.ok(csv.includes('imagem_credito'))
+  assert.ok(csv.includes('imagem_credito_url'))
+  assert.ok(csv.includes('"Autor da Foto / CC-BY-SA 4.0"'))
+  assert.ok(csv.includes('"https://commons.wikimedia.org/wiki/File:Example.jpg"'))
+
+  // Importando produto com créditos
+  const plan=lib.planTransfer('catalog',csv,{...f.catalog,cards:[cardWithCredit]},null)
+  assert.equal(plan.errors.length,0)
+  assert.equal(plan.rows[0].payload.image_credit,'Autor da Foto / CC-BY-SA 4.0')
+  assert.equal(plan.rows[0].payload.image_credit_url,'https://commons.wikimedia.org/wiki/File:Example.jpg')
+
+  // Compatibilidade: cabeçalho antigo sem as colunas de crédito ainda é aceito
+  const legacyCols=lib.CATALOG_COLUMNS.filter(c => c !== 'imagem_credito' && c !== 'imagem_credito_url')
+  const legacyCsv=lib.writeCsv(legacyCols,[{
+    versao_modelo:'2',produto_id:f.card.id,nome:'Nome Atualizado',
+    categoria:f.card.category,imagem_url:f.card.image_url,
+    embalagem:f.card.package_display,conteudo_embalagem:f.card.package_net_value,
+    unidade_embalagem:f.card.package_unit,nutrientes_json:JSON.stringify(f.card.nutrition_facts),
+    ativo:'sim',preco_estimado:f.card.price_avg
+  }])
+  const legacyPlan=lib.planTransfer('catalog',legacyCsv,f.catalog,null)
+  assert.equal(legacyPlan.errors.length,0)
+  assert.equal(legacyPlan.rows[0].payload.name,'Nome Atualizado')
+
+  // URL inválida no crédito é rejeitada
+  const badUrlCsv=lib.writeCsv(lib.CATALOG_COLUMNS,[{
+    ...cardWithCredit,
+    versao_modelo:'2',produto_id:f.card.id,
+    conteudo_embalagem:f.card.package_net_value,unidade_embalagem:f.card.package_unit,
+    nutrientes_json:JSON.stringify(f.card.nutrition_facts),ativo:'sim',
+    imagem_credito_url:'not-a-valid-url'
+  }])
+  const badPlan=lib.planTransfer('catalog',badUrlCsv,f.catalog,null)
+  assert.equal(badPlan.errors.length,1)
+  assert.match(badPlan.errors[0].message,/imagem_credito_url/)
 })
