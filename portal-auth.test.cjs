@@ -666,11 +666,11 @@ test('CSV novo permite exportar e reimportar catálogo e ofertas sem mudanças n
   assert.ok(csv.includes('nutrientes_json'))
   assert.ok(csv.includes('"1000 g"'))
   assert.ok(csv.includes('Sódio'))
-  assert.ok(csv.includes('preco_referencia'))
+  assert.ok(csv.includes('preco_estimado'))
   assert.ok(csv.includes('"4,29"'))
   assert.ok(csv.includes('"Arroz ""Tipo 1""; cru"'))
   assert.ok(!csv.includes('clinical_tags'))
-  const changed=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:JSON.stringify([...catalog.cards[0].nutrition_facts,{key:'potassium',label:'Potássio',unit:'mg',value:250}])}])
+  const changed=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:JSON.stringify([...catalog.cards[0].nutrition_facts,{key:'potassium',label:'Potássio',unit:'mg',value:250}])}])
   const imported=lib.planTransfer('catalog',changed,catalog,null)
   assert.equal(imported.errors.length,0)
   assert.equal(imported.rows[0].action,'update')
@@ -682,7 +682,7 @@ test('CSV para preencher lista produtos e ingredientes ainda sem embalagem, pres
   const lib=transferLib(),{catalog}=transferFixture()
   const ingredients=[...catalog.ingredients,{slug:'aveia',name:'Aveia',unit:'kg'}]
   const csv=lib.exportCatalogForCompletion([...catalog.cards,catalog.cards[0]],[...ingredients,ingredients.at(-1)])
-  assert.ok(csv.includes('"2";"rice1";"arroz";"Arroz ""Tipo 1""; cru"'))
+  assert.ok(csv.includes('"3";"rice1";"arroz";"";"Arroz ""Tipo 1""; cru"'))
   assert.equal(csv.split('"pendente-aveia"').length-1,1)
   assert.equal(csv.split('"rice1"').length-1,1)
   const plan=lib.planTransfer('catalog',csv,catalog,null)
@@ -691,8 +691,8 @@ test('CSV para preencher lista produtos e ingredientes ainda sem embalagem, pres
   assert.equal(plan.rows[0].payload.name,catalog.cards[0].name)
   assert.equal(plan.rows[0].payload.category,catalog.cards[0].category)
   assert.equal(plan.rows[0].payload.nutrition_facts.length,catalog.cards[0].nutrition_facts.length)
-  assert.ok(csv.includes('"2";"pendente-aveia";"aveia";"Aveia"'))
-  const filled=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'pendente-aveia',ingrediente_slug:'aveia',nome:'Aveia',categoria:'Cereais',preco_estimado:'8,50',imagem_url:'https://example.test/aveia.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:1000,unidade_embalagem:'g',nutrientes_json:'[{"key":"calories","label":"Calorias","unit":"kcal","value":3500}]',ativo:'sim'}])
+  assert.ok(csv.includes('"3";"pendente-aveia";"aveia";"";"Aveia"'))
+  const filled=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'pendente-aveia',ingrediente_slug:'aveia',nome:'Aveia',categoria:'Cereais',preco_estimado:'8,50',imagem_url:'https://example.test/aveia.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:1000,unidade_embalagem:'g',nutrientes_json:'[{"key":"calories","label":"Calorias","unit":"kcal","value":3500}]',ativo:'sim'}])
   const created=lib.planTransfer('catalog',filled,{...catalog,ingredients},null)
   assert.equal(created.errors.length,0,JSON.stringify(created.errors))
   assert.equal(created.rows[0].action,'create')
@@ -701,12 +701,12 @@ test('CSV para preencher lista produtos e ingredientes ainda sem embalagem, pres
 
 test('CSV preserva células vazias e exige dados completos para produto novo', () => {
   const lib=transferLib(),{catalog}=transferFixture()
-  const partial=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nome:'Arroz alterado'}])
+  const partial=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nome:'Arroz alterado'}])
   const plan=lib.planTransfer('catalog',partial,catalog,null)
   assert.equal(plan.errors.length,0)
   assert.equal(plan.rows[0].action,'update')
   assert.equal(plan.rows[0].payload.name,'Arroz alterado')
-  const contradictory=lib.planTransfer('catalog',lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',embalagem:'Pote 200 g'}]),catalog,null)
+  const contradictory=lib.planTransfer('catalog',lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',embalagem:'Pote 200 g'}]),catalog,null)
   assert.equal(contradictory.rows[0].payload.package_display,'1000 g')
   assert.equal(plan.rows[0].payload.kcal_per_package,3580)
   assert.equal(plan.rows[0].payload.linked_ingredient_slug,'arroz')
@@ -719,8 +719,8 @@ test('CSV preserva células vazias e exige dados completos para produto novo', (
   assert.equal(created.rows[0].action,'create')
   assert.equal(JSON.stringify(created.rows[0].payload.clinical_tags),JSON.stringify(['isDiabetesSafe','isHypertensionSafe']))
   const withoutNutrition={versao_modelo:'2',produto_id:'novo',nome:'Produto novo',categoria:'Mercearia',imagem_url:'https://example.test/novo.jpg',embalagem:'Pacote 1 kg',conteudo_embalagem:'1000',unidade_embalagem:'g',nutrientes_json:'',ativo:'sim'}
-  assert.match(lib.planTransfer('catalog',lib.writeCsv(lib.CATALOG_COLUMNS,[withoutNutrition]),catalog,null).errors[0].message,/nutrientes_json/)
-  const clear=lib.planTransfer('catalog',lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[]'}]),catalog,null)
+  assert.match(lib.planTransfer('catalog',lib.writeCsv(lib.V2_CATALOG_COLUMNS,[withoutNutrition]),catalog,null).errors[0].message,/nutrientes_json/)
+  const clear=lib.planTransfer('catalog',lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[]'}]),catalog,null)
   assert.equal(clear.errors.length,0)
   assert.deepEqual(Array.from(clear.rows[0].payload.nutrition_facts),[])
 })
@@ -729,12 +729,12 @@ test('CSV rejeita formato antigo, coluna desconhecida, duplicata, unidade invál
   const lib=transferLib(),{catalog}=transferFixture(), csv=lib.exportCatalog(catalog.cards)
   for (const bad of [
     'slug,price\narroz,4.29', csv.replace('versao_modelo','coluna_ignorada'),
-    csv.replace('"2"','"1"'),
+    csv.replace('"3"','"1"'),
     lib.exportCatalog([catalog.cards[0],catalog.cards[0]]),
     lib.exportCatalog([{...catalog.cards[0],package_unit:'L'}]),
-    lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[{"key":"protein","label":"Proteínas","unit":"g","value":-1}]'}]),
-    lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'not-json'}]),
-    csv+'"aspas abertas', lib.writeCsv(lib.CATALOG_COLUMNS,[]),
+    lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'[{"key":"protein","label":"Proteínas","unit":"g","value":-1}]'}]),
+    lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',nutrientes_json:'not-json'}]),
+    csv+'"aspas abertas', lib.writeCsv(lib.V2_CATALOG_COLUMNS,[]),
     lib.exportCatalog([{...catalog.cards[0],image_url:'javascript:alert(1)'}]),
   ]) assert.ok(lib.planTransfer('catalog',bad,catalog,null).errors.length>0,bad)
 })
@@ -1043,7 +1043,7 @@ test('CSV preserva origem nutricional e rejeita referência desatualizada após 
   assert.equal(roundtrip.errors.length,0)
   assert.equal(roundtrip.rows[0].action,'unchanged')
   assert.deepEqual(JSON.parse(JSON.stringify(roundtrip.rows[0].payload.nutrition_facts[0].reference)),reference)
-  const changed=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:card.id,unidade_embalagem:'un',conteudo_embalagem:20}])
+  const changed=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:card.id,unidade_embalagem:'un',conteudo_embalagem:20}])
   assert.match(lib.planTransfer('catalog',changed,current,null).errors[0].message,/Recalcule/)
   const manual=lib.planTransfer('catalog',changed,catalog,null)
   assert.equal(manual.errors.length,0)
@@ -1060,8 +1060,8 @@ test('CSV para preencher inclui imagens, preços, mercado, datas e todas as refe
     {market_id:'market2',market_name:'Mercado B',market_logo_url:'https://b.test/logo.png',website_url:'https://b.test',price:'4.50',product_store_url:'https://b.test/arroz',last_updated:'2026-01-12T10:00:00Z'}]
   const card={...f.card,updated_at:'2026-01-13T09:00:00Z',markets:quotes}
   const catalog={...f.catalog,cards:[card],markets:[...f.catalog.markets,{id:'market2',name:'Mercado B',active:true}]}
-  const csv=lib.exportCatalogForCompletion(catalog.cards,catalog.ingredients)
-  for(const text of [card.image_url,'Mercado B','https://b.test/arroz','2026-01-13T09:00:00Z','2026-01-12T10:00:00Z','https://a.test/arroz','nutrientes_json','atualizado_em']) assert.ok(csv.includes(text),text)
+  const csv=lib.exportCatalogForCompletion(catalog.cards,catalog.ingredients,catalog.markets)
+  for(const text of [card.image_url,'preco_market2','https://b.test/arroz','2026-01-12','https://a.test/arroz','nutrientes_json']) assert.ok(csv.includes(text),text)
   const roundtrip=lib.planTransfer('catalog',csv,catalog,null)
   assert.equal(roundtrip.errors.length,0,JSON.stringify(roundtrip.errors))
   assert.equal(roundtrip.rows[0].action,'unchanged')
@@ -1075,7 +1075,7 @@ test('CSV para preencher inclui imagens, preços, mercado, datas e todas as refe
 
 test('CSV importa preço observado, mercado, link e data pelo cadastro único e valida referências incompletas', async () => {
   const f=transferRouteFixture(),lib=f.lib
-  const csv=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',preco_estimado:'4,90',preco_referencia:'4,50',mercado_id:'market1',preco_pesquisado_em:'2026-01-12',url_produto:'https://example.test/arroz'}])
+  const csv=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',preco_estimado:'4,90',preco_referencia:'4,50',mercado_id:'market1',preco_pesquisado_em:'2026-01-12',url_produto:'https://example.test/arroz'}])
   const body={kind:'catalog',action:'preview',csv}
   const preview=await (await f.request(body)).json()
   assert.equal(preview.data.plan.errors.length,0)
@@ -1083,9 +1083,9 @@ test('CSV importa preço observado, mercado, link e data pelo cadastro único e 
   assert.equal(applied.data.result.status,'complete')
   assert.equal(f.writes[0].kind,'food')
   assert.equal(f.writes[0].payload.card.price_avg,4.90)
-  assert.deepEqual(JSON.parse(JSON.stringify(f.writes[0].payload.reference)),{market_id:'market1',price:4.50,last_updated:'2026-01-12T00:00:00.000Z',product_store_url:'https://example.test/arroz'})
+  assert.deepEqual(JSON.parse(JSON.stringify(f.writes[0].payload.quotes[0])),{market_id:'market1',price:4.50,last_updated:'2026-01-12T00:00:00.000Z',product_store_url:'https://example.test/arroz'})
   for(const values of [{mercado_id:'market1'},{mercado_id:'unknown',preco_referencia:'5',preco_pesquisado_em:'2026-01-12'},{mercado_id:'market1',preco_referencia:'5',preco_pesquisado_em:'2026-02-30'}]){
-    const bad=lib.writeCsv(lib.CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',...values}])
+    const bad=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{versao_modelo:'2',produto_id:'rice1',...values}])
     assert.ok(lib.planTransfer('catalog',bad,f.catalog,null).errors.length)
   }
 })
@@ -1172,7 +1172,7 @@ test('CSV exporta e importa imagem_credito e imagem_credito_url preservando comp
   assert.equal(legacyPlan.rows[0].payload.name,'Nome Atualizado')
 
   // URL inválida no crédito é rejeitada
-  const badUrlCsv=lib.writeCsv(lib.CATALOG_COLUMNS,[{
+  const badUrlCsv=lib.writeCsv(lib.V2_CATALOG_COLUMNS,[{
     ...cardWithCredit,
     versao_modelo:'2',produto_id:f.card.id,
     conteudo_embalagem:f.card.package_net_value,unidade_embalagem:f.card.package_unit,
@@ -1294,4 +1294,54 @@ test('ficha renderiza os dez mercados juntos e somente um botão de salvamento',
   assert.match(html, /Salvar Alimento &amp; Todas as Cotações/)
   assert.match(html, /4006381333931/)
   assert.doesNotMatch(html, /Mercado de referência|Preço de referência da embalagem|Salvar cotação em/)
+})
+
+
+test('CSV V3 exporta dez mercados ativos e preserva EAN, SKU e estoque no retorno', () => {
+  const lib=transferLib(), f=transferFixture()
+  const markets=Array.from({length:10},(_,i)=>({id:`loja-${i}`,name:`Loja ${i}`,active:true}))
+  markets.push({id:'inativa',active:false})
+  const card={...f.card,barcode_ean:'7891234567890',markets:markets.slice(0,5).map((m,i)=>({market_id:m.id,price:5+i,product_sku:`000${i}`,product_store_url:`https://example.test/${i}`,in_stock:i!==0,last_updated:'2026-01-12T12:00:00Z'}))}
+  const catalog={...f.catalog,markets,cards:[card]}
+  for(const csv of [lib.exportCatalog([card],markets),lib.exportCatalogForCompletion([card],[],markets)]) {
+    const header=csv.split('\r\n')[0]
+    for(const m of markets.slice(0,10)) for(const field of ['preco','sku','url','estoque','data']) assert.ok(header.includes(`${field}_${m.id}`))
+    assert.ok(!header.includes('inativa'))
+    assert.equal(header.split(';').length,66)
+    const plan=lib.planTransfer('catalog',csv,catalog,null)
+    assert.equal(plan.errors.length,0,JSON.stringify(plan.errors))
+    assert.equal(plan.rows[0].action,'unchanged')
+    assert.equal(plan.rows[0].payload.barcode_ean,'7891234567890')
+    assert.equal(plan.rows[0].quotes.length,5)
+    assert.equal(plan.rows[0].quotes[0].product_sku,'0000')
+    assert.equal(plan.rows[0].quotes[0].in_stock,false)
+  }
+})
+
+test('CSV V3 importa cinco cotações em lote, calcula média e valida cada mercado', async () => {
+  const f=transferRouteFixture(),lib=f.lib
+  f.catalog.markets.push(...Array.from({length:3},(_,i)=>({id:`extra${i}`,active:true})))
+  const columns=lib.catalogColumns(f.catalog.markets)
+  const row={versao_modelo:'3',produto_id:'rice1',codigo_barras_ean:'7891234567890'}
+  for(const [i,m] of f.catalog.markets.entries()) Object.assign(row,{[`preco_${m.id}`]:`${i+1},50`,[`sku_${m.id}`]:`00${i}`,[`url_${m.id}`]:`https://example.test/${i}`,[`data_${m.id}`]:'2026-01-12'})
+  const csv=lib.writeCsv(columns,[row]),body={kind:'catalog',action:'preview',csv}
+  const preview=await (await f.request(body)).json()
+  assert.equal(preview.data.plan.errors.length,0,JSON.stringify(preview.data.plan.errors))
+  assert.equal(preview.data.plan.rows[0].payload.price_avg,3.5)
+  assert.equal(preview.data.plan.rows[0].quotes.length,5)
+  const applied=await (await f.request({...body,action:'apply',digest:preview.data.digest})).json()
+  assert.equal(applied.data.result.status,'complete')
+  assert.equal(f.writes[0].payload.quotes.length,5)
+  assert.equal(f.writes[0].payload.card.barcode_ean,'7891234567890')
+  for(const m of f.catalog.markets) for(const override of [
+    {[`sku_${m.id}`]:'x'.repeat(201)}, {[`sku_${m.id}`]:'sku\ninválido'},
+    {[`data_${m.id}`]:'2999-01-01'}, {[`data_${m.id}`]:'2026-02-30'},
+    {[`url_${m.id}`]:'javascript:alert(1)'}, {[`estoque_${m.id}`]:'talvez'}, {[`preco_${m.id}`]:'0'}
+  ]) assert.ok(lib.planTransfer('catalog',lib.writeCsv(columns,[{...row,...override}]),f.catalog,null).errors.length,JSON.stringify(override))
+  assert.ok(lib.planTransfer('catalog',lib.writeCsv([...columns,'preco_desconhecido'],[row]),f.catalog,null).errors.length)
+  assert.ok(lib.planTransfer('catalog',lib.writeCsv(columns.filter(c=>c!=='codigo_barras_ean'),[row]),f.catalog,null).errors.length)
+  const defaults=lib.planTransfer('catalog',lib.writeCsv(lib.catalogColumns(f.catalog.markets),[{versao_modelo:'3',produto_id:'rice1',preco_market1:'5'}]),f.catalog,null,Date.parse('2026-10-25T12:00:00Z'))
+  assert.equal(defaults.errors.length,0)
+  assert.equal(defaults.rows[0].quotes[0].in_stock,true)
+  assert.equal(defaults.rows[0].quotes[0].last_updated,'2026-10-25T00:00:00.000Z')
 })

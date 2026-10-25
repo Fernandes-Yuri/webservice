@@ -28,7 +28,7 @@ export async function groceryTransferRoute(request: Request) {
     for (const row of plan.rows.filter(r => r.action !== 'unchanged')) {
       try {
         if (body.kind === 'catalog') {
-          const mutation = { kind: 'food', payload: { card: row.payload, ...(row.reference ? { reference: row.reference } : {}) } }
+          const mutation = { kind: 'food', payload: { card: row.payload, quotes: row.quotes || [] } }
           await groceryRetailGateway('save', mutation)
         }
 
