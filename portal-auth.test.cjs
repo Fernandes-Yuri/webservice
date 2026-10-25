@@ -1345,3 +1345,30 @@ test('CSV V3 importa cinco cotações em lote, calcula média e valida cada merc
   assert.equal(defaults.rows[0].quotes[0].in_stock,true)
   assert.equal(defaults.rows[0].quotes[0].last_updated,'2026-10-25T00:00:00.000Z')
 })
+
+test('kit LLM é um ZIP íntegro com CSV V3, instruções e modelo de pendências para cada exportação', () => {
+  const transfer=transferLib(), {unzipSync}=require('fflate')
+  const strFromU8=bytes=>Buffer.from(bytes).toString('utf8')
+  const kit=load('src/lib/grocery-transfer-kit.ts',{'./grocery-transfer':transfer})
+  const {catalog}=transferFixture()
+  catalog.ingredients.push({slug:'aveia',name:'Aveia',unit:'kg'})
+  catalog.markets.push({id:'inativa',name:'Não incluir',active:false,website_url:'https://inativa.test'})
+  catalog.markets[0].website_url='https://mercado-a.test'
+  catalog.markets[1].website_url='https://mercado-b.test'
+  const original=JSON.stringify(catalog)
+  for(const mode of ['catalog','completion','empty']) {
+    const zip=kit.catalogTransferKit(catalog,mode,new Date('2026-10-25T12:00:00Z'))
+    const files=unzipSync(zip)
+    assert.deepEqual(Object.keys(files).sort(),['INSTRUCOES-LLM.md','catalogo.csv','pendencias.csv'])
+    const csv=strFromU8(files['catalogo.csv']),instructions=strFromU8(files['INSTRUCOES-LLM.md'])
+    const expected=mode==='empty'?transfer.writeCsv(transfer.catalogColumns(catalog.markets),[]):mode==='completion'?transfer.exportCatalogForCompletion(catalog.cards,catalog.ingredients,catalog.markets):transfer.exportCatalog(catalog.cards,catalog.markets)
+    assert.equal(csv,expected)
+    assert.equal(strFromU8(files['pendencias.csv']),transfer.writeCsv(kit.PENDING_COLUMNS,[]))
+    for(const column of transfer.CATALOG_COLUMNS) assert.ok(instructions.includes(column),column)
+    for(const text of ['2026-10-25T12:00:00.000Z','https://mercado-a.test','https://mercado-b.test','market1','market2','Não invente','estoque vazio assume sim','data vazia assume','Sem preço, o portal ignora TODO o bloco','TEXTO','sem separador de milhar','fonte_confirmada','SOMENTE catalogo-preenchido.csv','1000 linhas']) assert.ok(instructions.includes(text),text)
+    assert.ok(!instructions.includes('inativa.test'))
+    assert.ok(!csv.includes('Não invente'))
+    if(mode==='catalog') assert.equal(transfer.planTransfer('catalog',csv,catalog,null).rows[0].action,'unchanged')
+  }
+  assert.equal(JSON.stringify(catalog),original)
+})
