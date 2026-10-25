@@ -1,15 +1,16 @@
 'use client'
 
 import { useState } from 'react'
-import { catalogColumns, exportCatalog, exportCatalogForCompletion, writeCsv, TRANSFER_BYTES, type TransferPlan } from '@/lib/grocery-transfer'
+import { catalogColumns, TRANSFER_BYTES, type TransferPlan } from '@/lib/grocery-transfer'
+import { catalogTransferKit, type CatalogKitMode } from '@/lib/grocery-transfer-kit'
 import type { RetailSnapshot } from '@/lib/grocery-retail'
 import { editorialRequest } from '@/lib/grocery-editorial-client'
 
 const button = 'inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
 type Result = { status: 'complete' | 'partial'; savedLines: number[]; message: string }
 type Preview = { plan: TransferPlan; digest: string; result?: Result }
-function download(name: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+function download(name: string, content: Uint8Array<ArrayBuffer>) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/zip' }))
   const link = document.createElement('a'); link.href = url; link.download = name; link.click(); URL.revokeObjectURL(url)
 }
 export default function GroceryTransferPanel({ catalog, disabled, onApplied }: {
@@ -21,12 +22,12 @@ export default function GroceryTransferPanel({ catalog, disabled, onApplied }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   function changeCsv(value: string) { setCsv(value); setPreview(null); setResult(null); setError('') }
-  async function exportCurrent(forCompletion: boolean) {
+  async function exportCurrent(mode: CatalogKitMode) {
     setBusy(true); setError('')
     try {
       const current = await editorialRequest<RetailSnapshot>('/api/admin/grocery-retail')
-      download(forCompletion ? 'alimentos-para-preencher.csv' : 'catalogo-produtos.csv',
-        forCompletion ? exportCatalogForCompletion(current.cards, current.ingredients, current.markets) : exportCatalog(current.cards, current.markets))
+      const name = { catalog: 'kit-catalogo', completion: 'kit-alimentos-para-preencher', empty: 'kit-modelo-catalogo' }[mode]
+      download(`${name}.zip`, catalogTransferKit(current, mode))
     } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível exportar o catálogo atualizado.') }
     finally { setBusy(false) }
   }
@@ -44,10 +45,11 @@ export default function GroceryTransferPanel({ catalog, disabled, onApplied }: {
     <div className="mt-4 space-y-4">
       <p className="text-sm text-slate-600">Importe alimentos, embalagens e nutrientes em CSV UTF-8 separado por ponto e vírgula. Imagens são opcionais. O arquivo para preencher inclui os dados atuais, imagens, nutrientes, preços, mercados e datas. Edite o que faltar e use as linhas completas como exemplo.</p>
       <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={busy} onClick={() => download('modelo-catalogo.csv', writeCsv(catalogColumns(catalog.markets), []))}>Baixar modelo vazio</button>
-        <button className={button} disabled={busy || disabled} onClick={() => void exportCurrent(false)}>Exportar catálogo</button>
-        <button className={button} disabled={busy || disabled} onClick={() => void exportCurrent(true)}>Exportar catálogo completo para preencher</button>
+        <button className={button} disabled={busy || disabled} onClick={() => void exportCurrent('empty')}>Baixar kit do modelo vazio</button>
+        <button className={button} disabled={busy || disabled} onClick={() => void exportCurrent('catalog')}>Exportar kit do catálogo</button>
+        <button className={button} disabled={busy || disabled} onClick={() => void exportCurrent('completion')}>Exportar kit completo para preencher</button>
       </div>
+      <p className="text-sm text-slate-600">Cada download é um ZIP com catalogo.csv, INSTRUCOES-LLM.md e um modelo vazio de pendencias.csv. Extraia e entregue os arquivos à IA de sua preferência. As instruções explicam o padrão e os mercados ativos, orientam a pesquisa sem inventar dados e pedem fontes e pendências. Revise o resultado e importe somente o CSV do catálogo preenchido abaixo.</p>
       <p className="text-xs text-slate-500">Mantenha produto_id e ingrediente_slug para atualizar registros existentes. Células vazias preservam valores cadastrados. Novas embalagens precisam de conteúdo, unidade e nutrientes_json. Preços de edições semanais não são importados.</p>
       <fieldset disabled={busy} className="space-y-3">
         <label className="block text-sm font-semibold">Arquivo CSV<input aria-label="Arquivo CSV" className="mt-1 block w-full" type="file" accept=".csv,text/csv" onChange={async e => {
