@@ -643,15 +643,17 @@ export interface GroceryIngredientMutation {
 /**
  * Lista o catálogo de ingredientes com preço resolvido (pendentes primeiro).
  */
-export async function listGroceryPrices(): Promise<GroceryPricesResponse> {
-  return gatewayFetch<GroceryPricesResponse>('/api/admin/grocery-prices')
+export async function listGroceryPrices(includeInactive = false): Promise<GroceryPricesResponse> {
+  const query = includeInactive ? '?include_inactive=true' : ''
+  return gatewayFetch<GroceryPricesResponse>(`/api/admin/grocery-prices${query}`)
 }
 
 /**
  * Lista apenas os ingredientes sem preço resolvido.
  */
-export async function listGroceryMissing(): Promise<GroceryMissingResponse> {
-  return gatewayFetch<GroceryMissingResponse>('/api/admin/grocery-prices/missing')
+export async function listGroceryMissing(includeInactive = false): Promise<GroceryMissingResponse> {
+  const query = includeInactive ? '?include_inactive=true' : ''
+  return gatewayFetch<GroceryMissingResponse>(`/api/admin/grocery-prices/missing${query}`)
 }
 
 /**
@@ -710,8 +712,9 @@ export async function deleteGroceryIngredient(
 }
 
 // Central editorial de embalagens e cotações: transporte somente no servidor.
-export async function groceryRetailGateway(action: 'list' | 'save', payload?: unknown): Promise<unknown> {
-  const path = '/api/admin/grocery/retail'
+export async function groceryRetailGateway(action: 'list' | 'save', payload?: unknown, includeInactive = false): Promise<unknown> {
+  const query = includeInactive ? '?include_inactive=true' : ''
+  const path = `/api/admin/grocery/retail${query}`
   return gatewayFetch(path, action === 'list' ? { cache: 'no-store' } : {
     method: 'PUT', body: JSON.stringify(payload),
   })

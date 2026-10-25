@@ -48,13 +48,18 @@ export default function GroceryRetailManager() {
   const [notice, setNotice] = useState('')
   const [marketEditor, setMarketEditor] = useState<RetailMarket | 'new' | null>(null)
   const [catalogRefresh, setCatalogRefresh] = useState(0)
-  async function reload() {
+  const [includeInactive, setIncludeInactive] = useState(false)
+  async function reload(inactive = includeInactive) {
     setLoading(true)
-    try { setSnapshot(await request<RetailSnapshot>('/api/admin/grocery-retail')); setError('') }
+    try {
+      const query = inactive ? '?include_inactive=true' : ''
+      setSnapshot(await request<RetailSnapshot>(`/api/admin/grocery-retail${query}`))
+      setError('')
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Falha ao carregar catálogo.') }
     finally { setLoading(false) }
   }
-  useEffect(() => { const timer = setTimeout(() => { void reload() }, 0); return () => clearTimeout(timer) }, [])
+  useEffect(() => { const timer = setTimeout(() => { void reload(includeInactive) }, 0); return () => clearTimeout(timer) }, [includeInactive])
   async function save(mutation: RetailMutation) {
     setBusy(true); setError(''); setNotice('')
     try {
@@ -71,7 +76,7 @@ export default function GroceryRetailManager() {
     <nav aria-label="Gestão da lista de compras" className="flex flex-wrap gap-2">{([['ingredients', 'Alimentos e referências'], ['markets', 'Supermercados']] as const).map(([key, label]) => <button key={key} onClick={() => setTab(key)} className={`${buttonClass} ${tab === key ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'bg-white'}`} aria-pressed={tab === key}>{label}</button>)}</nav>
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
-    <div hidden={tab !== 'ingredients'}><GroceryPriceManager key={catalogRefresh} onSaved={async () => { await reload(); setNotice('Alimento atualizado.'); setCatalogRefresh(n => n + 1) }} onDeleted={async () => { await reload(); setNotice('Alimento excluído da base.'); setCatalogRefresh(n => n + 1) }} renderCatalog={view => <UnifiedCatalog view={view} catalog={snapshot} busy={busy || loading} saveProduct={save} onTransferred={async () => { await reload() }} />} /></div>
+    <div hidden={tab !== 'ingredients'}><GroceryPriceManager key={`${catalogRefresh}:${includeInactive ? 'all' : 'active'}`} includeInactiveDefault={includeInactive} onSaved={async () => { await reload(); setNotice('Alimento atualizado.'); setCatalogRefresh(n => n + 1) }} onDeleted={async () => { await reload(); setNotice('Alimento excluído da base.'); setCatalogRefresh(n => n + 1) }} renderCatalog={view => <UnifiedCatalog view={view} catalog={snapshot} busy={busy || loading} saveProduct={save} includeInactive={includeInactive} onToggleInactive={async (active) => { setIncludeInactive(active) }} onTransferred={async () => { await reload() }} />} /></div>
     {tab === 'markets' && <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600">Cadastre mercados para identificar a fonte dos preços observados.</p><button disabled={busy || loading} className={primaryClass} onClick={() => setMarketEditor('new')}><Plus size={16} />Novo supermercado</button></div>
       {marketEditor && <MarketForm key={marketEditor === 'new' ? 'new' : marketEditor.id} market={marketEditor === 'new' ? undefined : marketEditor} busy={busy} onClose={() => setMarketEditor(null)} onSave={async payload => { if (await save({ kind: 'market', payload })) setMarketEditor(null) }} />}
@@ -81,9 +86,10 @@ export default function GroceryRetailManager() {
 }
 
 type ProductSelection = { ingredientSlug: string | null; cardId: string | null; creating?: boolean }
-function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred }: {
+function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred, includeInactive, onToggleInactive }: {
   view: IngredientCatalogView; catalog: RetailSnapshot; busy: boolean
   saveProduct: (mutation: RetailMutation) => Promise<boolean>; onTransferred: () => Promise<void>
+  includeInactive: boolean; onToggleInactive: (inactive: boolean) => Promise<void>
 }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('active')
@@ -104,15 +110,23 @@ function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred }: {
     setSelection({ ingredientSlug: entry.ingredient?.slug || null, cardId: (entry.cards.find(c => c.active) || entry.cards[0])?.id || null })
   }
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Alimentos e preços de referência</h3><p className="text-sm text-slate-600">{entries.length} alimentos • {entries.filter(e => !e.cards.length).length} aguardando embalagem</p></div><button className={primaryClass} disabled={busy || view.loading} onClick={() => setSelection({ ingredientSlug: null, cardId: null, creating: true })}><Plus size={16} />Novo alimento</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Alimentos e preços de referência</h3><p className="text-sm text-slate-600">{visible.length === entries.length ? `${entries.length} alimentos` : `${visible.length} de ${entries.length} alimentos`} • {visible.filter(e => !e.cards.length).length} aguardando embalagem</p></div><button className={primaryClass} disabled={busy || view.loading} onClick={() => setSelection({ ingredientSlug: null, cardId: null, creating: true })}><Plus size={16} />Novo alimento</button></div>
     <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4">
       <label className="relative min-w-48 flex-1"><Search size={16} className="absolute left-3 top-3 text-slate-400" /><input aria-label="Buscar alimento" placeholder="Buscar alimento" className={inputClass + ' mt-0 pl-10'} value={search} onChange={e => setSearch(e.target.value)} /></label>
       <select aria-label="Categoria" className={inputClass + ' mt-0 sm:w-auto'} value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas as categorias</option>{[...new Set(entries.map(e => e.category))].sort().map(c => <option key={c}>{c}</option>)}</select>
-      <select aria-label="Situação do cadastro" className={inputClass + ' mt-0 sm:w-auto'} value={status} onChange={e => setStatus(e.target.value)}><option value="active">Ativos</option><option value="all">Todos</option><option value="incomplete">Completar cadastro</option><option value="inactive">Inativos</option></select>
+      <select aria-label="Situação do cadastro" className={inputClass + ' mt-0 sm:w-auto'} value={status} onChange={e => {
+        const nextStatus = e.target.value
+        setStatus(nextStatus)
+        if (nextStatus === 'all' || nextStatus === 'inactive') {
+          if (!includeInactive) void onToggleInactive(true)
+        } else {
+          if (includeInactive) void onToggleInactive(false)
+        }
+      }}><option value="active">Ativos</option><option value="all">Todos</option><option value="incomplete">Completar cadastro</option><option value="inactive">Inativos</option></select>
     </div>
     <GroceryTransferPanel catalog={catalog} disabled={busy || view.loading} onApplied={async () => { setSelection(null); await onTransferred() }} />
     {view.loading && <p role="status">Carregando alimentos...</p>}
-    {view.error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{view.error}<button className={buttonClass + ' ml-2'} onClick={view.actions.reload}>Tentar novamente</button></div>}
+    {view.error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{view.error}<button className={buttonClass + ' ml-2'} onClick={() => view.actions.reload()}>Tentar novamente</button></div>}
     {selection && <section ref={editorRef} tabIndex={-1} className="scroll-mt-6 space-y-5 rounded-2xl border border-emerald-200 bg-white p-5" aria-label="Edição do alimento">
       <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">{selectedCard?.name || selectedIngredient?.name || 'Novo alimento'}</h3><p className="text-sm text-slate-600">Informe os dados do alimento uma vez. O mercado identifica a fonte do preço.</p></div><button disabled={busy} className={buttonClass} onClick={() => setSelection(null)}>Fechar edição</button></header>
       {linkedCards.length > 0 && <div className="flex flex-wrap gap-2">{linkedCards.map(card => <button key={card.id} className={buttonClass} aria-pressed={selectedCard?.id === card.id} disabled={busy} onClick={() => setSelection({ ingredientSlug: selection.ingredientSlug, cardId: card.id })}>{card.name} • {packageLabel(card)}{!card.active ? ' (inativo)' : ''}</button>)}{selectedIngredient && <button className={buttonClass} onClick={() => setSelection({ ingredientSlug: selectedIngredient.slug, cardId: null, creating: true })}>Adicionar outra embalagem</button>}</div>}

@@ -76,16 +76,17 @@ export type IngredientCatalogActions = {
   edit: (item: GroceryIngredient, displayName?: string) => void
   create: () => void
   remove: (item: GroceryIngredient, restriction?: string) => void
-  reload: () => void
+  reload: (withInactive?: boolean) => void
 }
 export type IngredientCatalogView = {
   items: GroceryIngredient[]; loading: boolean; error: string | null; actions: IngredientCatalogActions
 }
-export default function GroceryPriceManager({ renderMarketEditor, renderCatalog, onDeleted, onSaved }: {
+export default function GroceryPriceManager({ renderMarketEditor, renderCatalog, onDeleted, onSaved, includeInactiveDefault = false }: {
   onSaved?: () => Promise<void>
   onDeleted?: () => Promise<void>
   renderMarketEditor?: (item: GroceryIngredient) => ReactNode
   renderCatalog?: (view: IngredientCatalogView) => ReactNode
+  includeInactiveDefault?: boolean
 }) {
   const [items, setItems] = useState<GroceryIngredient[]>([])
   const [loading, setLoading] = useState(true)
@@ -117,12 +118,13 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const fetchItems = async () => {
+  const fetchItems = async (withInactive = includeInactiveDefault) => {
     setLoading(true)
     setError(null)
     try {
       const token = typeof window !== 'undefined' ? sessionStorage.getItem('braga_admin_token') : null
-      const res = await fetch('/api/admin/grocery-prices', {
+      const query = withInactive ? '?include_inactive=true' : ''
+      const res = await fetch(`/api/admin/grocery-prices${query}`, {
         headers: { Authorization: token ? `Bearer ${token}` : '' },
       })
       if (!res.ok) throw new Error(`Erro ${res.status}: falha ao carregar alimentos`)
@@ -140,9 +142,9 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
   }
 
   useEffect(() => {
-    const timer = setTimeout(() => { void fetchItems() }, 0)
+    const timer = setTimeout(() => { void fetchItems(includeInactiveDefault) }, 0)
     return () => clearTimeout(timer)
-  }, [])
+  }, [includeInactiveDefault])
 
   const flash = (message: string) => {
     setNotice(message)
@@ -399,7 +401,12 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
 
   const filterButton = (key: FilterKey, label: string, count: number, tone: string) => (
     <button
-      onClick={() => setFilter(key)}
+      onClick={() => {
+        setFilter(key)
+        if (key === 'inactive' && !includeInactiveDefault) {
+          void fetchItems(true)
+        }
+      }}
       className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
         filter === key ? tone : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
       }`}
@@ -419,7 +426,7 @@ export default function GroceryPriceManager({ renderMarketEditor, renderCatalog,
 
       {renderCatalog ? renderCatalog({ items, loading, error, actions: {
         edit: openEdit, create: openCreate, remove: openDelete,
-        reload: () => { void fetchItems() },
+        reload: (withInactive) => { void fetchItems(withInactive ?? includeInactiveDefault) },
       } }) : <>
       {/* Cards de métricas */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">

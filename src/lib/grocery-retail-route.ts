@@ -24,7 +24,9 @@ export async function groceryRetailRoute(request: Request, action: 'list' | 'sav
 
   }
   try {
-    const data = await groceryRetailGateway(action, body)
+    const { searchParams } = new URL(request.url)
+    const includeInactive = searchParams.get('include_inactive') === 'true'
+    const data = await groceryRetailGateway(action, body, includeInactive)
     return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error: unknown) {
     const failure = gatewayFailure(error)
