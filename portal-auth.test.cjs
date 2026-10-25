@@ -110,7 +110,7 @@ process.env.SERVICE_TOKEN = 'servico-ficticio-exclusivo-dos-testes'
 function load(file, mocks = {}, fetchMock = global.fetch) {
   const filename = path.join(__dirname, file)
   const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText
   const testModule = { exports: {} }
   const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, TextEncoder, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, URLSearchParams, fetch: fetchMock }
@@ -1201,4 +1201,97 @@ test('gateway preserva configuração de carrinho e SKU nas mutações de varejo
     assert.match(call.url, /\/api\/admin\/grocery\/retail$/)
     assert.deepEqual(JSON.parse(call.init.body), mutations[index])
   })
+})
+
+function curationLib() { return load('src/lib/grocery-curation.ts') }
+function curationFixture(count = 10) {
+  const { card } = transferFixture()
+  const markets = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, name: `Mercado ${i}`, active: true, logo_url: `https://m${i}.test/logo.png`, website_url: `https://m${i}.test` }))
+  const product = { ...card, barcode_ean: '4006381333931', markets: markets.map((market, i) => ({ market_id: market.id, price: `${i + 1}.00`, product_sku: `00${i}`, product_store_url: `https://m${i}.test/product`, in_stock: i !== 0, last_updated: '2026-01-01T12:30:00Z', last_verified_at: '2026-01-02T10:00:00Z' })) }
+  return { card: product, markets }
+}
+
+test('curadoria reúne dez preços, SKUs e links em um único food e não envia preço manual', async () => {
+  const lib = curationLib(), { card, markets } = curationFixture()
+  const rows = lib.curationQuoteDrafts(markets, card, '2026-10-25')
+  const payload = lib.curationFood(card, rows, '2026-10-25')
+  assert.equal(payload.quotes.length, 10)
+  assert.equal(payload.card.barcode_ean, '4006381333931')
+  assert.equal(payload.card.price_avg, undefined)
+  assert.equal(payload.quotes[0].product_sku, '000')
+  assert.equal(payload.quotes[0].in_stock, false)
+  assert.equal(payload.quotes[0].last_updated, '2026-01-01T12:30:00Z')
+  assert.equal(payload.quotes[0].last_verified_at, '2026-01-02T10:00:00Z')
+  const calls = []
+  const route = load('src/lib/grocery-retail-route.ts', {
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true }) },
+    '@/lib/gateway': { groceryRetailGateway: async (action, body) => { calls.push({ action, body }); return { success: true } } },
+    '@/lib/grocery-gateway-error': { gatewayFailure: () => ({ status: 422, message: 'Inválido' }) },
+  })
+  const response = await route.groceryRetailRoute(new Request('http://localhost', { method: 'PUT', body: JSON.stringify({ kind: 'food', payload }) }), 'save')
+  assert.equal(response.status, 200)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].action, 'save')
+  assert.equal(calls[0].body.kind, 'food')
+  assert.equal(calls[0].body.payload.quotes.length, 10)
+})
+
+test('preço limpo envia remoção explícita e mercado não cotado continua ausente', () => {
+  const lib = curationLib(), { card, markets } = curationFixture(2)
+  const rows = lib.curationQuoteDrafts([...markets, { id: 'new', name: 'Novo', active: true }, { id: 'retired', name: 'Inativo', active: false }], card, '2026-10-25')
+  rows[0].price = ''
+  rows[1].price = '4,29'
+  assert.equal(rows.length, 3)
+  assert.equal(rows[2].in_stock, true)
+  assert.equal(rows[2].date, '2026-10-25')
+  const quotes = lib.curationFood(card, rows, '2026-10-25').quotes
+  assert.deepEqual(JSON.parse(JSON.stringify(quotes[0])), { market_id: 'm0', price: null })
+  assert.equal(quotes[1].price, '4.29')
+  assert.equal(quotes.length, 2)
+  assert.equal(lib.curationFood(card, [], '2026-10-25').quotes.length, 0)
+})
+
+test('média usa centavos e embalagem converte kg/L sem alterar a dimensão', () => {
+  const lib = curationLib()
+  assert.equal(lib.curationAverage([{ price: '0,01' }, { price: '0,02', in_stock: false }]), .02)
+  assert.equal(lib.curationAverage([{ price: '10' }, { price: '' }, { price: '20' }]), 15)
+  assert.equal(lib.curationAverage([{ price: '' }]), null)
+  assert.equal(lib.curationPackage('1,5', 'kg').package_net_value, 1500)
+  assert.equal(lib.curationPackage('1,5', 'kg').package_unit, 'g')
+  assert.equal(lib.curationPackage('0,9', 'L').package_net_value, 900)
+  assert.equal(lib.curationPackage('0,9', 'L').package_unit, 'ml')
+  assert.throws(() => lib.curationPackage('1.5', 'un'))
+})
+
+test('curadoria valida limite de dez mercados, EAN, preço e datas antes de enviar', () => {
+  const lib = curationLib(), { card, markets } = curationFixture(11)
+  assert.throws(() => lib.curationFood(card, lib.curationQuoteDrafts(markets, card)))
+  assert.throws(() => lib.curationFood({ ...card, barcode_ean: '4006381333932' }, []))
+  assert.equal(lib.curationEan('0036000291452'), '0036000291452')
+  const row = lib.curationQuoteDrafts(markets.slice(0, 1), card)[0]
+  assert.throws(() => lib.curationFood(card, [row, row]))
+  for (const price of ['0', '-1', 'NaN', '1.001']) assert.throws(() => lib.curationFood(card, [{ ...row, price }]))
+  for (const date of ['2026-02-30', '2026-10-26']) assert.throws(() => lib.curationFood(card, [{ ...row, date }], '2026-10-25'))
+  assert.throws(() => lib.curationFood(card, [{ ...row, product_store_url: 'javascript:alert(1)' }]))
+})
+
+test('ficha renderiza os dez mercados juntos e somente um botão de salvamento', () => {
+  const React = require('react'), { renderToStaticMarkup } = require('react-dom/server')
+  const { card, markets } = curationFixture()
+  const component = load('src/components/GroceryRetailManager.tsx', {
+    'next/image': { __esModule: true, default: ({ src, alt }) => React.createElement('img', { src, alt }) },
+    './GroceryPriceManager': {}, './GroceryTransferPanel': {},
+    './GroceryNutritionAssistant': { __esModule: true, default: () => null },
+    '@/lib/grocery-nutrition-reference': load('src/lib/grocery-nutrition-reference.ts'),
+    '@/lib/grocery-catalog': load('src/lib/grocery-catalog.ts'),
+    '@/lib/grocery-curation': curationLib(),
+  })
+  const html = renderToStaticMarkup(React.createElement(component.CardForm, { card, markets, busy: false, onSave: async () => {} }))
+  assert.equal((html.match(/<form\b/g) || []).length, 1)
+  assert.equal((html.match(/type="submit"/g) || []).length, 1)
+  assert.equal((html.match(/data-market-id=/g) || []).length, 10)
+  assert.equal((html.match(/aria-label="SKU em /g) || []).length, 10)
+  assert.match(html, /Salvar Alimento &amp; Todas as Cotações/)
+  assert.match(html, /4006381333931/)
+  assert.doesNotMatch(html, /Mercado de referência|Preço de referência da embalagem|Salvar cotação em/)
 })

@@ -7,9 +7,10 @@ import GroceryPriceManager, { type IngredientCatalogView } from './GroceryPriceM
 import GroceryTransferPanel from './GroceryTransferPanel'
 import GroceryNutritionAssistant from './GroceryNutritionAssistant'
 import { referenceIsStale, referenceWasEdited } from '@/lib/grocery-nutrition-reference'
+import { curationQuoteDrafts, curationAverage, curationPackage, curationFood, type CurationPackageUnit, type CurationQuoteDraft } from '@/lib/grocery-curation'
 import { buildCatalog, packageLabel, type CatalogEntry } from '@/lib/grocery-catalog'
 import type { GroceryIngredient } from '@/lib/gateway'
-import type { NutritionFact, RetailCard, RetailMarket, RetailMutation, RetailSnapshot, RetailQuoteInput } from '@/lib/grocery-retail'
+import type { NutritionFact, RetailCard, RetailMarket, RetailMutation, RetailSnapshot, RetailCardInput, RetailFoodInput } from '@/lib/grocery-retail'
 
 const money = (value: number | string) => Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const number = (value: string) => Number(value.trim().replace(',', '.'))
@@ -64,7 +65,7 @@ export default function GroceryRetailManager() {
     setBusy(true); setError(''); setNotice('')
     try {
       await request('/api/admin/grocery-retail', 'PUT', mutation)
-      await reload(); setNotice('Alimento salvo. Nome, categoria, embalagem e referência foram atualizados juntos.')
+      await reload(); setNotice('Ficha salva. Alimento e todas as cotações foram atualizados juntos.')
       return true
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao salvar.'); return false }
     finally { setBusy(false) }
@@ -128,14 +129,11 @@ function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred, inclu
     {view.loading && <p role="status">Carregando alimentos...</p>}
     {view.error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{view.error}<button className={buttonClass + ' ml-2'} onClick={() => view.actions.reload()}>Tentar novamente</button></div>}
     {selection && <section ref={editorRef} tabIndex={-1} className="scroll-mt-6 space-y-5 rounded-2xl border border-emerald-200 bg-white p-5" aria-label="Edição do alimento">
-      <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">{selectedCard?.name || selectedIngredient?.name || 'Novo alimento'}</h3><p className="text-sm text-slate-600">Informe os dados do alimento uma vez. O mercado identifica a fonte do preço.</p></div><button disabled={busy} className={buttonClass} onClick={() => setSelection(null)}>Fechar edição</button></header>
+      <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">{selectedCard?.name || selectedIngredient?.name || 'Novo alimento'}</h3><p className="text-sm text-slate-600">Edite a ficha e os preços de todos os mercados; salve tudo de uma vez.</p></div><button disabled={busy} className={buttonClass} onClick={() => setSelection(null)}>Fechar edição</button></header>
       {linkedCards.length > 0 && <div className="flex flex-wrap gap-2">{linkedCards.map(card => <button key={card.id} className={buttonClass} aria-pressed={selectedCard?.id === card.id} disabled={busy} onClick={() => setSelection({ ingredientSlug: selection.ingredientSlug, cardId: card.id })}>{card.name} • {packageLabel(card)}{!card.active ? ' (inativo)' : ''}</button>)}{selectedIngredient && <button className={buttonClass} onClick={() => setSelection({ ingredientSlug: selectedIngredient.slug, cardId: null, creating: true })}>Adicionar outra embalagem</button>}</div>}
-      <section className="rounded-xl border border-slate-200 p-4"><h4 className="font-bold">Cadastro do alimento</h4><div className="mt-4"><CardForm key={selectedCard ? `${selectedCard.id}:${JSON.stringify(selectedCard.markets)}` : `new:${selection.ingredientSlug || ''}`} card={selectedCard} ingredient={selectedIngredient} markets={catalog.markets.filter(m => m.active)} busy={busy} onSave={async (payload, reference) => {
-        const mutation: RetailMutation = { kind: 'food', payload: { card: payload, ...(reference ? { reference } : {}) } }
-        if (await saveProduct(mutation)) { setSelection(null); view.actions.reload() }
-      }} /></div></section>
-
-      {selectedCard && <MarketQuotes key={`${selectedCard.id}:${JSON.stringify(selectedCard.markets)}`} card={selectedCard} markets={catalog.markets.filter(m => m.active)} busy={busy} onSave={saveProduct} />}
+      <CardForm key={selectedCard ? `${selectedCard.id}:${JSON.stringify(selectedCard.markets)}` : `new:${selection.ingredientSlug || ''}`} card={selectedCard} ingredient={selectedIngredient} markets={catalog.markets.filter(m => m.active)} busy={busy} onSave={async payload => {
+        if (await saveProduct({ kind: 'food', payload })) { setSelection(null); view.actions.reload() }
+      }} />
       {selectedCard && <p className="text-xs text-slate-500">Listas e históricos existentes são preservados. O app consulta o catálogo atualizado.</p>}
     </section>}
     {!view.loading && !view.error && !visible.length && <p className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">Nenhum item corresponde aos filtros.</p>}
@@ -145,18 +143,17 @@ function UnifiedCatalog({ view, catalog, busy, saveProduct, onTransferred, inclu
 
 function UnifiedCard({ entry, busy, onEdit, onDelete }: { entry: CatalogEntry; busy: boolean; onEdit: () => void; onDelete?: () => void }) {
   const card = entry.cards.find(c => c.active) || entry.cards[0]
-  const reference = card?.markets[0]
   return <article className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
     <button disabled={busy} className="flex gap-3 text-left disabled:opacity-50" onClick={onEdit} aria-label={`Editar ${entry.name}`}><Photo url={card?.image_url || ''} name={entry.name} /><span><span className="block font-bold">{entry.name}</span><span className="block text-sm text-slate-500">{entry.category}</span><span className="block text-sm font-semibold">{card ? `Embalagem de ${packageLabel(card)}` : 'Definir embalagem'}</span></span></button>
     <p className="text-xs">{entry.active ? 'Disponível no catálogo' : 'Alimento inativo'}{card ? ` • ${Number(card.kcal_per_package).toLocaleString('pt-BR')} kcal / embalagem` : ' • Completar dados'}</p>
-    {card && <div className="rounded-xl bg-slate-50 p-3 text-xs"><p className="font-semibold">Referência: {money(card.price_avg)}</p><p>{reference ? `Fonte: ${reference.market_name} • ${new Date(reference.last_updated).toLocaleDateString('pt-BR')}` : 'Estimativa cadastrada; sem pesquisa de mercado.'}</p></div>}
-    <button className={buttonClass + ' mt-auto w-full'} disabled={busy} onClick={onEdit}>{card ? 'Editar produto e referência' : 'Completar cadastro'}</button>
+    {card && <div className="rounded-xl bg-slate-50 p-3 text-xs"><p className="font-semibold">{Number(card.price_avg) > 0 ? `Média consolidada: ${money(card.price_avg)}` : 'Sem cotações'}</p><p>{card.markets.length ? `${card.markets.length} mercado(s) cotado(s)` : 'Preencha os preços dos supermercados na ficha.'}</p></div>}
+    <button className={buttonClass + ' mt-auto w-full'} disabled={busy} onClick={onEdit}>{card ? 'Editar ficha e cotações' : 'Completar cadastro'}</button>
     {onDelete && <button className={buttonClass + ' w-full text-red-700'} disabled={busy} onClick={onDelete} aria-label={'Excluir alimento ' + entry.name}>Excluir alimento</button>}
   </article>
 }
 
-type CardDraft = Omit<RetailCard, 'markets' | 'package_net_value' | 'kcal_per_package' | 'carbs_g' | 'protein_g' | 'fat_g' | 'fiber_g' | 'price_avg'> & {
-  package_net_value: string; kcal_per_package: string; carbs_g: string; protein_g: string; fat_g: string; fiber_g: string; price_avg: string
+type CardDraft = Omit<RetailCardInput, 'package_net_value' | 'package_unit' | 'price_avg'> & {
+  package_net_value: string; package_unit: CurationPackageUnit
 }
 function defaultFacts(): NutritionFact[] { return [
   { key: 'calories', label: 'Calorias', unit: 'kcal', value: '' },
@@ -165,11 +162,14 @@ function defaultFacts(): NutritionFact[] { return [
   { key: 'fat', label: 'Gorduras', unit: 'g', value: 0 },
   { key: 'fiber', label: 'Fibras alimentares', unit: 'g', value: 0 },
 ] }
-function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCard; ingredient?: GroceryIngredient | null; markets: RetailMarket[]; busy: boolean; onSave: (payload: Record<string, unknown>, reference?: Omit<RetailQuoteInput, 'card_id' | 'price'>) => Promise<void> }) {
-  const [form, setForm] = useState<CardDraft>(() => card ? { ...card, package_net_value: String(card.package_net_value), kcal_per_package: String(card.kcal_per_package), carbs_g: String(card.carbs_g), protein_g: String(card.protein_g), fat_g: String(card.fat_g), fiber_g: card.fiber_g == null ? '' : String(card.fiber_g), price_avg: String(card.price_avg), image_credit: card.image_credit || '', image_credit_url: card.image_credit_url || '' } : {
-      id: `produto-${crypto.randomUUID()}`, name: ingredient?.name || '', category: ingredient?.group || '', image_url: '', image_credit: '', image_credit_url: '', package_display: '', package_net_value: ingredient ? (ingredient.unit === 'un' ? '1' : '1000') : '', package_unit: ingredient?.unit === 'L' ? 'ml' : ingredient?.unit === 'un' ? 'un' : 'g', kcal_per_package: '', carbs_g: '0', protein_g: '0', fat_g: '0', fiber_g: '', nutrition_facts: defaultFacts(), price_avg: '', linked_ingredient_slug: ingredient?.slug || null, clinical_tags: defaultClinicalTags, active: true,
+export function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCard; ingredient?: GroceryIngredient | null; markets: RetailMarket[]; busy: boolean; onSave: (payload: RetailFoodInput) => Promise<void> }) {
+  const [form, setForm] = useState<CardDraft>(() => card ? { ...card, package_net_value: String(card.package_net_value) } : {
+    id: `produto-${crypto.randomUUID()}`, name: ingredient?.name || '', category: ingredient?.group || '', image_url: '', image_credit: '', image_credit_url: '', barcode_ean: '', package_display: '',
+    package_net_value: ingredient ? '1' : '', package_unit: ingredient?.unit === 'kg' ? 'kg' : ingredient?.unit === 'L' ? 'L' : 'un',
+    kcal_per_package: 0, carbs_g: 0, protein_g: 0, fat_g: 0, fiber_g: null, nutrition_facts: defaultFacts(), linked_ingredient_slug: ingredient?.slug || null, clinical_tags: defaultClinicalTags, active: true,
   })
-  const numericFields = ['package_net_value', 'kcal_per_package', 'carbs_g', 'protein_g', 'fat_g'] as const
+  const [quotes, setQuotes] = useState(() => curationQuoteDrafts(markets, card))
+  const [formError, setFormError] = useState('')
   const [facts, setFacts] = useState<NutritionFact[]>(() => card?.nutrition_facts?.length ? card.nutrition_facts : card ? [
     { key: 'calories', label: 'Calorias', unit: 'kcal', value: card.kcal_per_package },
     { key: 'carbohydrates', label: 'Carboidratos', unit: 'g', value: card.carbs_g },
@@ -177,74 +177,88 @@ function CardForm({ card, ingredient, markets, busy, onSave }: { card?: RetailCa
     { key: 'fat', label: 'Gorduras', unit: 'g', value: card.fat_g },
     ...(card.fiber_g == null ? [] : [{ key: 'fiber', label: 'Fibras alimentares', unit: 'g', value: card.fiber_g }]),
   ] : defaultFacts())
-  const latest = card?.markets[0]
-  const [marketId, setMarketId] = useState(latest?.market_id || '')
-  const [productSku, setProductSku] = useState(latest?.product_sku || '')
-  const [researchDate, setResearchDate] = useState(latest?.last_updated.slice(0,10) || new Date().toISOString().slice(0,10))
+  const baseUnit = form.package_unit === 'kg' ? 'g' : form.package_unit === 'L' ? 'ml' : form.package_unit
+  const baseAmount = number(form.package_net_value) * (form.package_unit === 'kg' || form.package_unit === 'L' ? 1000 : 1)
   const referenced = facts.find(fact => fact.reference)?.reference
-  const staleReference = referenceIsStale(facts, form.name, number(form.package_net_value), form.package_unit)
+  const staleReference = referenceIsStale(facts, form.name, baseAmount, baseUnit)
   const editedReference = facts.some(referenceWasEdited)
+  const tooManyMarkets = quotes.length > 10
+  const average = curationAverage(quotes)
+  function editQuote(index: number, changes: Partial<CurationQuoteDraft>) { setQuotes(quotes.map((row, i) => i === index ? { ...row, ...changes } : row)) }
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (staleReference) return
-    const payload: Record<string, unknown> = { ...form }
-    payload.image_credit = form.image_credit?.trim() || null
-    payload.image_credit_url = form.image_credit_url?.trim() || null
-    payload.clinical_tags = defaultClinicalTags
-    payload.fiber_g = form.fiber_g.trim() ? number(form.fiber_g) : null
-    // The amount and unit below define package size; keep the legacy display
-    // field derived so it cannot disagree with them.
-    payload.package_display = `${number(form.package_net_value)} ${form.package_unit}`
-    if (ingredient) {
-      payload.name = form.name
-      payload.linked_ingredient_slug = ingredient.slug
-    }
-    // Estimativa usada quando ainda não existe pesquisa por mercado.
-    payload.price_avg = number(form.price_avg)
-    delete payload.markets
-    numericFields.forEach(key => { payload[key] = number(form[key]) })
-    const savedFacts = facts.map(fact => ({ ...fact, value: number(String(fact.value)) }))
-    payload.nutrition_facts = savedFacts
-    payload.kcal_per_package = Number(savedFacts.find(f => f.key === 'calories')?.value || 0)
-    payload.carbs_g = Number(savedFacts.find(f => f.key === 'carbohydrates')?.value || 0)
-    payload.protein_g = Number(savedFacts.find(f => f.key === 'protein')?.value || 0)
-    payload.fat_g = Number(savedFacts.find(f => f.key === 'fat')?.value || 0)
-    payload.fiber_g = savedFacts.find(f => f.key === 'fiber')?.value ?? null
-    if (!form.package_display.trim() || /^[0-9.,]+$/.test(form.package_display.trim())) payload.package_display = `Embalagem de ${packageLabel({ package_net_value: payload.package_net_value as number, package_unit: form.package_unit })}`
-    const previousQuote = card?.markets.find(q => q.market_id === marketId)
-    const reference = marketId ? { market_id: marketId, last_updated: new Date(researchDate + 'T00:00:00Z').toISOString(), product_sku: productSku.trim() || null, product_store_url: previousQuote?.product_store_url || null, in_stock: previousQuote?.in_stock ?? true } : undefined
-    await onSave(payload, reference)
+    setFormError('')
+    if (staleReference || tooManyMarkets) return
+    try {
+      const savedFacts = facts.map(fact => {
+        const value = number(String(fact.value))
+        if (!String(fact.value).trim() || !Number.isFinite(value) || value < 0) throw new Error('Preencha valores nutricionais válidos e não negativos.')
+        return { ...fact, value }
+      })
+      const payload: RetailCardInput = {
+        id: form.id, name: form.name, category: form.category, active: form.active,
+        image_url: form.image_url, image_credit: form.image_credit?.trim() || null, image_credit_url: form.image_credit_url?.trim() || null,
+        barcode_ean: form.barcode_ean, ...curationPackage(form.package_net_value, form.package_unit),
+        linked_ingredient_slug: ingredient?.slug || form.linked_ingredient_slug, clinical_tags: defaultClinicalTags,
+        nutrition_facts: savedFacts,
+        kcal_per_package: savedFacts.find(f => f.key === 'calories')?.value || 0,
+        carbs_g: savedFacts.find(f => f.key === 'carbohydrates')?.value || 0,
+        protein_g: savedFacts.find(f => f.key === 'protein')?.value || 0,
+        fat_g: savedFacts.find(f => f.key === 'fat')?.value || 0,
+        fiber_g: savedFacts.find(f => f.key === 'fiber')?.value ?? null,
+      }
+      await onSave(curationFood(payload, quotes))
+    } catch (e) { setFormError(e instanceof Error ? e.message : 'Revise a ficha e as cotações.') }
   }
-  return <form onSubmit={e => void submit(e)} className="space-y-4">
-    <fieldset disabled={busy} className="grid gap-4 md:grid-cols-2">
-      <Field label="Nome do alimento"><input required maxLength={200} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={inputClass} placeholder="Manteiga sem sal" /></Field>
-
-      <Field label="Preço de referência da embalagem (R$)"><input required type="number" min="0.01" step="0.01" value={form.price_avg} onChange={e => setForm({ ...form, price_avg: e.target.value })} className={inputClass} /></Field>
-      <Field label="Mercado de referência (opcional)"><select required={!!latest} className={inputClass} value={marketId} onChange={e => { const quote = card?.markets.find(q => q.market_id === e.target.value); setMarketId(e.target.value); setProductSku(quote?.product_sku || ''); setResearchDate(quote?.last_updated.slice(0,10) || new Date().toISOString().slice(0,10)) }}><option value="">Estimativa sem pesquisa de mercado</option>{markets.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>
-      {marketId && <Field label="Data do preço observado"><input required type="date" className={inputClass} max={new Date().toISOString().slice(0,10)} value={researchDate} onChange={e => setResearchDate(e.target.value)} /></Field>}
-      {marketId && <Field label="SKU do produto no mercado"><input maxLength={200} className={inputClass} value={productSku} onChange={e => setProductSku(e.target.value)} /></Field>}
-      <Field label="Categoria"><input required maxLength={80} value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} className={inputClass} list="retail-categories" placeholder="Laticínios & Ovos" /><datalist id="retail-categories">{['Hortifruti & Feira', 'Laticínios & Ovos', 'Carnes & Aves', 'Cereais & Grãos', 'Mercearia'].map(c => <option key={c}>{c}</option>)}</datalist></Field>
-      <Field label="URL HTTPS da imagem (opcional)"><input type="url" pattern="https://.*" value={form.image_url} onChange={e => setForm({ ...form, image_url: e.target.value })} className={inputClass} placeholder="https://..." /></Field><div className="flex items-center gap-3"><Photo url={form.image_url} name={form.name || 'Prévia do produto'} size={96} /><span className="text-xs text-slate-500">Prévia da imagem que aparecerá no app. Use uma URL pública acessível.</span></div>
-      <details open={!!(form.image_credit || form.image_credit_url)} className="rounded-xl border border-slate-200 p-3 md:col-span-2">
-        <summary className="cursor-pointer text-xs font-semibold text-slate-700">Créditos e licença da imagem (opcional)</summary>
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
-          <Field label="Autor / licença"><input maxLength={500} value={form.image_credit || ''} onChange={e => setForm({ ...form, image_credit: e.target.value })} className={inputClass} placeholder="Ex: Autor · CC-BY-SA 4.0" /></Field>
-          <Field label="Link da fonte e licença"><input type="url" maxLength={1000} value={form.image_credit_url || ''} onChange={e => setForm({ ...form, image_credit_url: e.target.value })} className={inputClass} placeholder="https://..." /></Field>
-        </div>
-      </details>
-      <div className="grid grid-cols-2 gap-3"><Field label="Peso, volume ou unidades da embalagem"><input required inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={form.package_net_value} onChange={e => setForm({ ...form, package_net_value: e.target.value })} className={inputClass} placeholder="200" /></Field><Field label="Unidade"><select className={inputClass} value={form.package_unit} onChange={e => setForm({ ...form, package_unit: e.target.value as CardDraft['package_unit'] })}><option value="g">Gramas (g)</option><option value="ml">Mililitros (ml)</option><option value="un">Unidades (un)</option></select></Field></div>
-
-      {form.package_unit !== (card?.package_unit || (ingredient?.unit === 'L' ? 'ml' : ingredient?.unit === 'un' ? 'un' : 'g')) && <p className="text-sm text-amber-900 md:col-span-2">Você alterou a unidade. Confira a quantidade da embalagem e os nutrientes. Os valores não são convertidos automaticamente.</p>}
+  return <form onSubmit={e => void submit(e)} className="space-y-5" aria-label="Ficha única de curadoria">
+    <fieldset disabled={busy} className="grid gap-4 rounded-xl border border-slate-200 p-4 md:grid-cols-2">
+      <legend className="px-1 font-bold">Ficha do alimento</legend>
+      <Field label="Nome do alimento"><input required maxLength={200} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={inputClass} /></Field>
+      <Field label="Categoria"><input required maxLength={80} value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} className={inputClass} list="retail-categories" /><datalist id="retail-categories">{['Hortifruti & Feira', 'Laticínios & Ovos', 'Carnes & Aves', 'Cereais & Grãos', 'Mercearia'].map(c => <option key={c}>{c}</option>)}</datalist></Field>
+      <div className="grid grid-cols-2 gap-3"><Field label="Conteúdo líquido"><input required inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={form.package_net_value} onChange={e => setForm({ ...form, package_net_value: e.target.value })} className={inputClass} /></Field><Field label="Unidade"><select className={inputClass} value={form.package_unit} onChange={e => setForm({ ...form, package_unit: e.target.value as CurationPackageUnit })}>{['g', 'kg', 'ml', 'L', 'un'].map(unit => <option key={unit}>{unit}</option>)}</select></Field></div>
+      <Field label="Código de barras EAN-13 (opcional)"><input inputMode="numeric" pattern="[0-9]{13}" maxLength={13} className={inputClass} value={form.barcode_ean || ''} onChange={e => setForm({ ...form, barcode_ean: e.target.value })} placeholder="13 dígitos" /></Field>
+      <Field label="Link 1: imagem do produto (HTTPS)"><input type="url" pattern="https://.*" value={form.image_url} onChange={e => setForm({ ...form, image_url: e.target.value })} className={inputClass} placeholder="https://..." /></Field>
+      <Field label="Link 2: crédito/licença da imagem"><input type="url" maxLength={1000} value={form.image_credit_url || ''} onChange={e => setForm({ ...form, image_credit_url: e.target.value })} className={inputClass} placeholder="https://..." /></Field>
+      <div className="flex items-center gap-3"><Photo url={form.image_url} name={form.name || 'Prévia do produto'} size={80} /><span className="text-xs text-slate-500">Prévia da imagem no app.</span></div>
+      <Field label="Autor / licença (opcional)"><input maxLength={500} value={form.image_credit || ''} onChange={e => setForm({ ...form, image_credit: e.target.value })} className={inputClass} /></Field>
     </fieldset>
 
-    <fieldset disabled={busy} className="rounded-xl border border-slate-200 p-4"><legend className="px-1 text-sm font-bold">Informação nutricional da embalagem inteira</legend><p className="mb-3 text-xs text-slate-600">Use uma referência média ou preencha conforme o rótulo. Os valores abaixo correspondem à embalagem inteira.</p>
-      <GroceryNutritionAssistant key={`${form.name}|${form.package_net_value}|${form.package_unit}`} name={form.name} amount={number(form.package_net_value)} unit={form.package_unit} disabled={busy} onApply={setFacts} />
-      {referenced && <div className="mb-3 rounded-xl bg-slate-50 p-3 text-sm"><p>Base: {referenced.food_name} • <a className="underline" href={referenced.source_url} target="_blank" rel="noopener noreferrer">{referenced.source_name}</a> • {referenced.source_version}.</p><p>{editedReference ? 'Valores ajustados manualmente após a sugestão.' : 'Valores médios calculados a partir da referência conferida.'}</p><button type="button" className={buttonClass + ' mt-2'} disabled={busy} onClick={() => setFacts(facts.map(f => { const { reference: _reference, ...manual } = f; void _reference; return manual }))}>Usar preenchimento manual</button></div>}
-      {staleReference && <p role="alert" className="mb-3 text-sm text-amber-900">O alimento ou a embalagem mudou. Recalcule e confira a sugestão, ou escolha o preenchimento manual antes de salvar.</p>}
-      <details open={!referenced} className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-semibold">Revisar ou ajustar nutrientes ({facts.length})</summary><div className="mt-3 space-y-2">{facts.map((fact, index) => <div key={fact.key} className="grid grid-cols-[1fr_5rem_7rem_auto] items-end gap-2"><Field label="Nutriente"><input required className={inputClass} value={fact.label} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, label: e.target.value } : f))} /></Field><Field label="Unidade"><input required className={inputClass} value={fact.unit} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, unit: e.target.value } : f))} /></Field><Field label="Valor"><input required min="0" inputMode="decimal" className={inputClass} value={fact.value} onChange={e => setFacts(facts.map((f,i) => i === index ? { ...f, value: e.target.value } : f))} /></Field><button type="button" className={buttonClass} aria-label={`Excluir ${fact.label}`} onClick={() => setFacts(facts.filter((_,i) => i !== index))}>Excluir</button></div>)}</div><button type="button" className={buttonClass + ' mt-3'} onClick={() => setFacts([...facts, { key: `nutriente-${crypto.randomUUID()}`, label: '', unit: 'g', value: 0 }])}><Plus size={15}/>Adicionar nutriente</button></details></fieldset>
+    <fieldset disabled={busy} className="space-y-3 rounded-xl border border-slate-200 p-4">
+      <legend className="px-1 font-bold">Curadoria multimercados</legend>
+      <p className="text-xs text-slate-600">Preço vazio indica ausência de cotação e remove o preço anterior desse mercado ao salvar.</p>
+      {tooManyMarkets && <p role="alert" className="text-sm text-red-800">A ficha permite até 10 supermercados. Ajuste os mercados ativos antes de salvar.</p>}
+      {!quotes.length && <p className="text-sm text-slate-600">Cadastre supermercados ativos para preencher cotações. Você pode salvar a ficha sem preços.</p>}
+      {!!quotes.length && <div className="overflow-x-auto" role="region" aria-label="Preços de todos os supermercados" tabIndex={0}>
+        <table className="w-full min-w-[1100px] text-left text-sm">
+          <thead><tr>{['Supermercado', 'Preço (R$)', 'SKU no mercado', 'Link direto do produto', 'Em estoque', 'Data da checagem'].map(label => <th key={label} scope="col" className="px-2 py-2 font-semibold">{label}</th>)}</tr></thead>
+          <tbody>{quotes.slice(0, 10).map((row, index) => {
+            const market = markets.find(m => m.id === row.market_id)!
+            return <tr key={row.market_id} data-market-id={row.market_id} className="border-t border-slate-100 align-top">
+              <th scope="row" className="min-w-44 px-2 py-3"><div className="flex items-center gap-2"><Photo url={market.logo_url} name={market.name} size={32} /><span>{market.name}</span></div></th>
+              <td className="w-32 px-2 py-2"><input aria-label={`Preço em ${market.name}`} inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={row.price} onChange={e => editQuote(index, { price: e.target.value })} placeholder="Não cotado" className={inputClass} /></td>
+              <td className="w-40 px-2 py-2"><input aria-label={`SKU em ${market.name}`} maxLength={200} value={row.product_sku} onChange={e => editQuote(index, { product_sku: e.target.value })} className={inputClass} /></td>
+              <td className="min-w-64 px-2 py-2"><input aria-label={`Link do produto em ${market.name}`} type="url" value={row.product_store_url} onChange={e => editQuote(index, { product_store_url: e.target.value })} className={inputClass} placeholder="https://..." /></td>
+              <td className="px-2 py-5 text-center"><input aria-label={`Em estoque em ${market.name}`} type="checkbox" checked={row.in_stock} onChange={e => editQuote(index, { in_stock: e.target.checked })} /></td>
+              <td className="w-44 px-2 py-2"><input aria-label={`Data da checagem em ${market.name}`} type="date" required={!!row.price.trim()} max={new Date().toISOString().slice(0,10)} value={row.date} onChange={e => editQuote(index, { date: e.target.value })} className={inputClass} /></td>
+            </tr>
+          })}</tbody>
+        </table>
+      </div>}
+      <p className="text-sm font-semibold">Média consolidada: <output aria-live="polite">{average == null ? 'Sem cotações válidas' : money(average)}</output></p>
+    </fieldset>
+
+    <details open={!card || staleReference || undefined} className="rounded-xl border border-slate-200 p-4">
+      <summary className="cursor-pointer text-sm font-bold">Detalhes nutricionais da embalagem ({facts.length} nutrientes)</summary>
+      <fieldset disabled={busy} className="mt-3 space-y-3">
+        <GroceryNutritionAssistant key={`${form.name}|${baseAmount}|${baseUnit}`} name={form.name} amount={baseAmount} unit={baseUnit} disabled={busy} onApply={setFacts} />
+        {referenced && <div className="rounded-xl bg-slate-50 p-3 text-sm"><p>Base: {referenced.food_name} • <a className="underline" href={referenced.source_url} target="_blank" rel="noopener noreferrer">{referenced.source_name}</a> • {referenced.source_version}.</p><p>{editedReference ? 'Valores ajustados manualmente após a sugestão.' : 'Valores calculados a partir da referência conferida.'}</p><button type="button" className={buttonClass + ' mt-2'} onClick={() => setFacts(facts.map(f => { const { reference: _reference, ...manual } = f; void _reference; return manual }))}>Usar preenchimento manual</button></div>}
+        {staleReference && <p role="alert" className="text-sm text-amber-900">O alimento ou a embalagem mudou. Confira os nutrientes antes de salvar.</p>}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{facts.map((fact, index) => <Field key={fact.key} label={`${fact.label} (${fact.unit})`}><input required inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={fact.value} onChange={e => setFacts(facts.map((f, i) => i === index ? { ...f, value: e.target.value } : f))} className={inputClass} /></Field>)}</div>
+      </fieldset>
+    </details>
     <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.active} disabled={busy} onChange={e => setForm({ ...form, active: e.target.checked })} />Disponível no catálogo</label>
-    <p className="text-xs text-slate-500">Escolha uma embalagem adequada ao período e ao número de pessoas. O preço observado é registrado com fonte e data para estimativa. Embalagens maiores não substituem automaticamente esta seleção.</p>
-    <button disabled={busy || staleReference} className={primaryClass} type="submit">{busy ? 'Salvando...' : 'Salvar alimento'}</button>
+    {formError && <p role="alert" className="text-sm text-red-800">{formError}</p>}
+    <button disabled={busy || staleReference || tooManyMarkets} className={primaryClass} type="submit">{busy ? 'Salvando...' : 'Salvar Alimento & Todas as Cotações'}</button>
   </form>
 }
 
@@ -260,38 +274,5 @@ function MarketForm({ market, busy, onClose, onSave }: { market?: RetailMarket; 
     </fieldset>
     <label className="flex items-center gap-2 text-sm"><input disabled={busy} type="checkbox" checked={form.active} onChange={e => setForm({ ...form, active: e.target.checked })} />Mercado disponível como fonte de referência</label>
     <div className="flex gap-2"><button type="submit" disabled={busy} className={primaryClass}>Salvar supermercado</button><button disabled={busy} type="button" className={buttonClass} onClick={onClose}>Cancelar</button></div>
-  </form>
-}
-
-function MarketQuotes({ card, markets, busy, onSave }: { card: RetailCard; markets: RetailMarket[]; busy: boolean; onSave: (mutation: RetailMutation) => Promise<boolean> }) {
-  const [marketId, setMarketId] = useState(markets[0]?.id || '')
-  const market = markets.find(m => m.id === marketId)
-  return <section className="space-y-3 rounded-xl border border-slate-200 p-4">
-    <h4 className="font-bold">Cotações por supermercado</h4>
-    <Field label="Supermercado da cotação"><select disabled={busy} className={inputClass} value={marketId} onChange={e => setMarketId(e.target.value)}>{markets.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>
-    {market ? <QuoteForm key={marketId} card={card} market={market} busy={busy} onSave={onSave} /> : <p>Cadastre um supermercado ativo para adicionar cotações.</p>}
-  </section>
-}
-
-function QuoteForm({ card, market, busy, onSave }: { card: RetailCard; market: RetailMarket; busy: boolean; onSave: (mutation: RetailMutation) => Promise<boolean> }) {
-  const quote = card.markets.find(q => q.market_id === market.id)
-  const [price, setPrice] = useState(quote ? String(quote.price) : '')
-  const [sku, setSku] = useState(quote?.product_sku || '')
-  const [url, setUrl] = useState(quote?.product_store_url || '')
-  const [inStock, setInStock] = useState(quote?.in_stock ?? true)
-  const [date, setDate] = useState(quote?.last_updated.slice(0,10) || new Date().toISOString().slice(0,10))
-  return <form className="space-y-3" onSubmit={e => {
-    e.preventDefault()
-    const payload: RetailQuoteInput = { card_id: card.id, market_id: market.id, price: number(price), product_sku: sku.trim() || null, product_store_url: url.trim() || null, in_stock: inStock, last_updated: new Date(date + 'T00:00:00Z').toISOString(), last_verified_at: new Date().toISOString() }
-    void onSave({ kind: 'quote', payload })
-  }}>
-    <fieldset disabled={busy} className="grid gap-3 md:grid-cols-2">
-      <Field label="Preço da embalagem (R$)"><input required type="number" min="0.01" step="0.01" className={inputClass} value={price} onChange={e => setPrice(e.target.value)} /></Field>
-      <Field label="SKU do produto no mercado"><input maxLength={200} className={inputClass} value={sku} onChange={e => setSku(e.target.value)} /></Field>
-      <Field label="Link direto do produto"><input type="url" className={inputClass} value={url} onChange={e => setUrl(e.target.value)} /></Field>
-      <Field label="Data da pesquisa"><input required type="date" max={new Date().toISOString().slice(0,10)} className={inputClass} value={date} onChange={e => setDate(e.target.value)} /></Field>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} />Disponível em estoque</label>
-    </fieldset>
-    <button type="submit" disabled={busy} className={primaryClass}>Salvar cotação em {market.name}</button>
   </form>
 }
