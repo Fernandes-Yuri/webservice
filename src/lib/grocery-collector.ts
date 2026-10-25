@@ -1,6 +1,6 @@
 import type { RetailSnapshot } from './grocery-retail'
 import type { EditionSnapshot } from './grocery-editorial'
-import { CATALOG_COLUMNS, OFFER_COLUMNS, TRANSFER_LIMIT, TRANSFER_BYTES } from './grocery-transfer'
+import { V2_CATALOG_COLUMNS, OFFER_COLUMNS, TRANSFER_LIMIT, TRANSFER_BYTES } from './grocery-transfer'
 
 export function collectorKit(catalog: RetailSnapshot, edition: EditionSnapshot) {
   return {
@@ -9,7 +9,7 @@ export function collectorKit(catalog: RetailSnapshot, edition: EditionSnapshot) 
     mercados: catalog.markets.filter(m => m.active).map(m => ({ mercado_id: m.id, nome: m.name, site: m.website_url })),
     links_conhecidos: edition.quotes.map(q => ({ produto_id: q.card_id, mercado_id: q.market_id, url_compra: q.product_store_url })),
     ingredientes_sem_produto: catalog.ingredients.filter(i => !catalog.cards.some(c => c.linked_ingredient_slug === i.slug && c.active)),
-    colunas_catalogo: CATALOG_COLUMNS, colunas_ofertas: OFFER_COLUMNS,
+    colunas_catalogo: V2_CATALOG_COLUMNS, colunas_ofertas: OFFER_COLUMNS,
     limite_linhas: TRANSFER_LIMIT, limite_bytes: TRANSFER_BYTES,
   }
 }
