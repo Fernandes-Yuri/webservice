@@ -10,6 +10,7 @@
  * Ele vive apenas no servidor (Render) e só trafega na chamada server→gateway.
  */
 
+import type { RetailSnapshot, RetailMutation } from './grocery-retail'
 import crypto from 'crypto'
 import { isIP } from 'node:net'
 
@@ -712,7 +713,10 @@ export async function deleteGroceryIngredient(
 }
 
 // Central editorial de embalagens e cotações: transporte somente no servidor.
-export async function groceryRetailGateway(action: 'list' | 'save', payload?: unknown, includeInactive = false): Promise<unknown> {
+export function groceryRetailGateway(action: 'list', payload?: undefined, includeInactive?: boolean): Promise<RetailSnapshot>
+export function groceryRetailGateway(action: 'save', payload: RetailMutation, includeInactive?: boolean): Promise<{ success: boolean }>
+export function groceryRetailGateway(action: 'list' | 'save', payload?: unknown, includeInactive?: boolean): Promise<RetailSnapshot | { success: boolean }>
+export async function groceryRetailGateway(action: 'list' | 'save', payload?: unknown, includeInactive = false): Promise<RetailSnapshot | { success: boolean }> {
   const query = includeInactive ? '?include_inactive=true' : ''
   const path = `/api/admin/grocery/retail${query}`
   return gatewayFetch(path, action === 'list' ? { cache: 'no-store' } : {

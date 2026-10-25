@@ -1183,3 +1183,22 @@ test('CSV exporta e importa imagem_credito e imagem_credito_url preservando comp
   assert.equal(badPlan.errors.length,1)
   assert.match(badPlan.errors[0].message,/imagem_credito_url/)
 })
+
+test('gateway preserva configuração de carrinho e SKU nas mutações de varejo', async () => {
+  const calls = []
+  const gateway = load('src/lib/gateway.ts', {}, async (url, init) => {
+    calls.push({ url, init })
+    return { ok: true, json: async () => ({ success: true }) }
+  })
+  const mutations = [
+    { kind: 'market', payload: { id: 'a', name: 'Mercado A', cart_type: 'VTEX', cart_url_template: 'https://a.test/add?{items}' } },
+    { kind: 'quote', payload: { card_id: 'rice1', market_id: 'a', price: '4.29', product_sku: '00123', product_store_url: 'https://a.test/rice', in_stock: false, last_updated: '2026-01-01T00:00:00Z', last_verified_at: '2026-01-02T00:00:00Z' } },
+  ]
+  for (const mutation of mutations) await gateway.groceryRetailGateway('save', mutation)
+  assert.equal(calls.length, 2)
+  calls.forEach((call, index) => {
+    assert.equal(call.init.method, 'PUT')
+    assert.match(call.url, /\/api\/admin\/grocery\/retail$/)
+    assert.deepEqual(JSON.parse(call.init.body), mutations[index])
+  })
+})

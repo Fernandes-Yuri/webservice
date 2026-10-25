@@ -1,8 +1,10 @@
 export type RetailNumber = number | string
-export type RetailMarket = { id: string; name: string; logo_url: string; website_url: string; active: boolean }
+export type CartType = 'VTEX' | 'SHOPIFY' | 'CUSTOM_PARAM' | 'ASSISTED'
+export type RetailMarket = { id: string; name: string; logo_url: string; website_url: string; active: boolean; cart_type?: CartType; cart_url_template?: string | null }
 export type RetailQuote = {
   market_id: string; market_name: string; market_logo_url: string; website_url: string
   price: RetailNumber; product_store_url: string | null; last_updated: string
+  product_sku?: string | null; in_stock?: boolean; last_verified_at?: string
 }
 export type NutritionFact = { key: string; label: string; unit: string; value: RetailNumber; reference?: import('./grocery-nutrition-reference').NutrientReference }
 export type RetailCard = {
@@ -25,4 +27,9 @@ export type BasketRanking = {
 export type RetailComparison = {
   total_items: number; total_planned_kcal: RetailNumber
   best_market: BasketRanking | null; market_rankings: BasketRanking[]
+}
+
+export type RetailQuoteInput = {
+  card_id: string; market_id: string; price: RetailNumber; last_updated: string
+  product_store_url?: string | null; product_sku?: string | null; in_stock?: boolean; last_verified_at?: string
 }
