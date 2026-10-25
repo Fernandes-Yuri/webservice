@@ -38,7 +38,9 @@ export async function GET(request: Request) {
   if (!admin.valid) return unauthorized()
 
   try {
-    const res = await listGroceryPrices()
+    const { searchParams } = new URL(request.url)
+    const includeInactive = searchParams.get('include_inactive') === 'true'
+    const res = await listGroceryPrices(includeInactive)
     return NextResponse.json({ success: true, data: res.items, total: res.total })
   } catch (error: unknown) {
     const failure = gatewayFailure(error)
