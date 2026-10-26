@@ -550,4 +550,3 @@ export async function getFeatureUsageMetrics(
     `/api/admin/metrics/feature-usage?days=${days}`
   )
 }
-

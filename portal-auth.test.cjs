@@ -373,5 +373,3 @@ test('editorial encaminha identidade da sessão e preserva recusa de publicaçã
   assert.equal(response.status, 403)
   assert.equal((await response.json()).message, 'Somente publicadores podem publicar.')
 })
-
-
