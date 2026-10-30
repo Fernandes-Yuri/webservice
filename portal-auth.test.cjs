@@ -48,6 +48,65 @@ function moderationMocks(overrides = {}) {
   }
 }
 
+test('denúncias validam filtros e paginação antes de consultar o gateway', async () => {
+  const calls = []
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path) => { calls.push({ email, path }); return { data: [], has_more: false } }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  for (const query of ['status=deleted', 'limit=0', 'limit=101', 'offset=-1', 'offset=1.5', 'offset=NaN']) {
+    assert.equal((await route.moderationRoute(new Request('http://localhost?' + query), 'reports')).status, 422)
+  }
+  assert.equal(calls.length, 0)
+  const response = await route.moderationRoute(new Request('http://localhost?status=removed&limit=20&offset=40&email=forged'), 'reports')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(calls, [{ email: 'a@example.test', path: '/api/admin/social-reports?status=removed&limit=20&offset=40' }])
+})
+
+test('revisão encaminha apenas a ação permitida e a identidade da sessão', async () => {
+  const calls = []
+  const id = '00000000-0000-0000-0000-000000000001'
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => { calls.push({ email, path, body: JSON.parse(init.body) }); return { success: true } }
+  const route = load('src/lib/moderation-route.ts', mocks)
+  const request = body => new Request('http://localhost', { method: 'POST', body: JSON.stringify(body) })
+  for (const [reportId, body] of [[id, { action: 'delete_account' }], ['../delete-user-data', { action: 'dismiss' }], [id, []], [id, null]]) {
+    assert.equal((await route.moderationRoute(request(body), 'report-action', reportId)).status, 422)
+  }
+  assert.equal(calls.length, 0)
+  for (const action of ['dismiss', 'remove_post']) {
+    assert.equal((await route.moderationRoute(request({ action, reviewed_by: 'forged', post_id: 'other' }), 'report-action', id)).status, 200)
+    assert.deepEqual(calls.at(-1), { email: 'a@example.test', path: `/api/admin/social-reports/${id}/action`, body: { action } })
+  }
+})
+
+test('rotas de denúncias exigem sessão administrativa e preservam falhas do gateway', async () => {
+  const mocks = moderationMocks()
+  let calls = 0
+  mocks['@/lib/gateway'].moderationFetch = async () => { calls++; throw new mocks['@/lib/gateway'].ModerationError(409, 'Denúncia já revisada.') }
+  for (const [session, expected] of [[{ valid: false }, 401], [{ valid: true, email: 'viewer@example.test', role: 'viewer' }, 403]]) {
+    mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => session
+    const route = load('src/lib/moderation-route.ts', mocks)
+    assert.equal((await route.moderationRoute(new Request('http://localhost'), 'reports')).status, expected)
+    assert.equal((await route.moderationRoute(new Request('http://localhost', { method: 'POST', body: '{}' }), 'report-action')).status, expected)
+  }
+  assert.equal(calls, 0)
+  mocks['@/lib/adminAuth'].verifyAdminSessionToken = async () => ({ valid: true, email: 'a@example.test', role: 'admin' })
+  const response = await load('src/lib/moderation-route.ts', mocks).moderationRoute(new Request('http://localhost'), 'reports')
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).detail, 'Denúncia já revisada.')
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+})
+
+test('handlers do mural resolvem params e usam a operação administrativa correta', async () => {
+  const calls = []
+  const mocks = { '@/lib/moderation-route': { moderationRoute: async (...args) => { calls.push(args); return Response.json({ success: true }) } } }
+  const request = new Request('http://localhost')
+  await load('src/app/api/admin/social-reports/route.ts', mocks).GET(request)
+  await load('src/app/api/admin/social-reports/[reportId]/action/route.ts', mocks).POST(request, { params: Promise.resolve({ reportId: 'report-id' }) })
+  assert.deepEqual(calls.map(call => call.slice(1)), [['reports'], ['report-action', 'report-id']])
+})
+
 test('moderação recusa UID inválido, IP inválido e duração fora do contrato', async () => {
   let called = 0
   const mocks = moderationMocks()

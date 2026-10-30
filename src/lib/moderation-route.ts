@@ -6,7 +6,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 
 const uidPattern = /^[A-Za-z0-9_-]{1,128}$/
 
-export async function moderationRoute(request: Request, operation: 'ips' | 'check' | 'restriction' | 'user' | 'history' | 'delete' | 'activity' | 'events') {
+export async function moderationRoute(request: Request, operation: 'ips' | 'check' | 'restriction' | 'user' | 'history' | 'delete' | 'activity' | 'events' | 'reports' | 'report-action', reportId?: string) {
   try {
     if (!process.env.SERVICE_TOKEN?.trim()) throw new ModerationError(503, 'Serviço administrativo indisponível.')
     const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
@@ -20,6 +20,27 @@ export async function moderationRoute(request: Request, operation: 'ips' | 'chec
     if (request.method === 'POST' && (!body || typeof body !== 'object')) throw new ModerationError(422, 'Corpo inválido.')
     const uid = request.method === 'POST' ? body?.userId : query.get('userId')
     const targetIp = request.method === 'POST' ? body?.ip : query.get('ip')
+    if (operation === 'reports' || operation === 'report-action') {
+      let path: string
+      let payload: object | undefined
+      if (operation === 'reports') {
+        if (request.method !== 'GET') throw new ModerationError(405, 'Método não permitido.')
+        const status = query.get('status') ?? 'pending'
+        const limit = Number(query.get('limit') ?? 30)
+        const offset = Number(query.get('offset') ?? 0)
+        if (!['pending', 'dismissed', 'removed'].includes(status) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0)
+          throw new ModerationError(422, 'Filtro ou paginação inválida.')
+        path = `/api/admin/social-reports?${new URLSearchParams({ status, limit: String(limit), offset: String(offset) })}`
+      } else {
+        if (request.method !== 'POST') throw new ModerationError(405, 'Método não permitido.')
+        if (!reportId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reportId) || !['dismiss', 'remove_post'].includes(body?.action))
+          throw new ModerationError(422, 'Denúncia ou ação inválida.')
+        path = `/api/admin/social-reports/${reportId}/action`
+        payload = { action: body.action }
+      }
+      const data = await moderationFetch(admin.email, path, { method: request.method, ...(payload ? { body: JSON.stringify(payload) } : {}) })
+      return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
+    }
     if (operation === 'activity' || operation === 'events') {
       const minutes = Number(query.get('minutes') || 60)
       if (!Number.isInteger(minutes) || minutes < 15 || minutes > 1440) throw new ModerationError(422, 'Período deve ser de 15 a 1440 minutos.')
@@ -67,6 +88,6 @@ export async function moderationRoute(request: Request, operation: 'ips' | 'chec
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return NextResponse.json({ success: false, detail: error instanceof ModerationError ? error.message : 'Serviço administrativo indisponível.' },
-      { status: error instanceof ModerationError ? error.status : 503 })
+      { status: error instanceof ModerationError ? error.status : 503, headers: { 'Cache-Control': 'no-store' } })
   }
 }
