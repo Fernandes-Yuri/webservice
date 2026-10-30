@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { BarChart3, Users, ShieldAlert, Newspaper, LogOut, type LucideIcon } from 'lucide-react'
+import { BarChart3, Users, ShieldAlert, Newspaper, Flag, LogOut, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 
 export default function DashboardNav({ onClose }: { onClose?: () => void }) {
@@ -45,6 +45,7 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
     { href: '/dashboard', label: 'Visão geral', icon: BarChart3 },
     { href: '/dashboard/editorial', label: 'Notícias e artigos', icon: Newspaper },
     { href: '/dashboard/moderacao', label: 'Usuários · Moderação por ID', icon: Users },
+    { href: '/admin/moderacao-mural', label: 'Mural · Denúncias', icon: Flag },
     { href: '/dashboard/atividade', label: 'Segurança · Atividade suspeita', icon: ShieldAlert },
   ]
 
