@@ -17,9 +17,7 @@ if (typeof setInterval !== 'undefined') {
   }, 60000).unref?.()
 }
 
-// Blocklist manual —IPs com ban permanente.
-// ATENÇÃO: 177.104.200.128 é o IP residencial do próprio operador (Graja Fibra).
-// NÃO banir: o flood de 13/09/2026 partiu da rede local (aba em loop). Banir = self-lockout.
+// Blocklist manual — IPs com ban permanente.
 // AUD-WS(M): antes existia uma SEGUNDA blocklist idêntica no middleware.ts,
 // sem sincronização — podiam (e iam) divergir. Agora só existe esta.
 const BLOCKED_IPS = new Set<string>([
