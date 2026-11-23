@@ -432,3 +432,136 @@ test('editorial encaminha identidade da sessão e preserva recusa de publicaçã
   assert.equal(response.status, 403)
   assert.equal((await response.json()).message, 'Somente publicadores podem publicar.')
 })
+
+test('limites globais validam faixas, autenticam operador e encaminham apenas campos permitidos', async () => {
+  const calls = []
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    calls.push({ email, path, method: init?.method, body: init?.body ? JSON.parse(init.body) : null })
+    return { success: true, limits: { defaultClinicSeatLimit: 15, b2cAiDailyQuota: 25 } }
+  }
+  const route = load('src/lib/b2b-limits-route.ts', mocks)
+
+  const getRes = await route.b2bLimitsRoute(new Request('http://localhost/api/admin/limits'), 'limits')
+  assert.equal(getRes.status, 200)
+  assert.equal(getRes.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(calls[0], { email: 'a@example.test', path: '/api/admin/limits', method: 'GET', body: null })
+
+  for (const invalid of [
+    { defaultClinicSeatLimit: 0, b2cAiDailyQuota: 25, b2bAiMonthlyPilotQuota: 30, b2bAiDailyThreadLimit: 15 },
+    { defaultClinicSeatLimit: 10, b2cAiDailyQuota: -1, b2bAiMonthlyPilotQuota: 30, b2bAiDailyThreadLimit: 15 },
+    { defaultClinicSeatLimit: 10, b2cAiDailyQuota: 25, b2bAiMonthlyPilotQuota: 30, b2bAiDailyThreadLimit: 0 },
+  ]) {
+    const res = await route.b2bLimitsRoute(
+      new Request('http://localhost/api/admin/limits', { method: 'PATCH', body: JSON.stringify(invalid) }),
+      'limits',
+    )
+    assert.equal(res.status, 422)
+  }
+  assert.equal(calls.length, 1)
+
+  const patchRes = await route.b2bLimitsRoute(
+    new Request('http://localhost/api/admin/limits', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        defaultClinicSeatLimit: 15,
+        b2cAiDailyQuota: 20,
+        b2bAiMonthlyPilotQuota: 40,
+        b2bAiDailyThreadLimit: 12,
+        reason: 'Ajuste teste aberto',
+        forgedField: 'ignored',
+      }),
+    }),
+    'limits',
+  )
+  assert.equal(patchRes.status, 200)
+  assert.deepEqual(calls[1], {
+    email: 'a@example.test',
+    path: '/api/admin/limits',
+    method: 'PATCH',
+    body: {
+      defaultClinicSeatLimit: 15,
+      b2cAiDailyQuota: 20,
+      b2bAiMonthlyPilotQuota: 40,
+      b2bAiDailyThreadLimit: 12,
+      reason: 'Ajuste teste aberto',
+    },
+  })
+})
+
+test('gestão de clínicas B2B valida UUID/ação, impõe reviewer da sessão e aceita update_limits', async () => {
+  const calls = []
+  const programId = '00000000-0000-0000-0000-000000000042'
+  const mocks = moderationMocks()
+  mocks['@/lib/gateway'].moderationFetch = async (email, path, init) => {
+    calls.push({ email, path, method: init?.method, body: init?.body ? JSON.parse(init.body) : null })
+    return { success: true, programs: [] }
+  }
+  const route = load('src/lib/b2b-limits-route.ts', mocks)
+
+  assert.equal((await route.b2bLimitsRoute(new Request('http://localhost?status=INVALID'), 'programs')).status, 422)
+  const listRes = await route.b2bLimitsRoute(new Request('http://localhost?status=approved&limit=25&offset=0'), 'programs')
+  assert.equal(listRes.status, 200)
+  assert.equal(calls[0].path, '/api/admin/b2b/programs?limit=25&offset=0&status=APPROVED')
+
+  for (const [id, body] of [
+    ['../evil', { action: 'update_limits', seatLimit: 20 }],
+    [programId, { action: 'update_limits' }],
+    [programId, { action: 'suspend', note: 'curt' }],
+    [programId, { action: 'update_limits', seatLimit: 0 }],
+  ]) {
+    const res = await route.b2bLimitsRoute(
+      new Request('http://localhost', { method: 'POST', body: JSON.stringify(body) }),
+      'program-review',
+      id,
+    )
+    assert.equal(res.status, 422)
+  }
+
+  const updateRes = await route.b2bLimitsRoute(
+    new Request('http://localhost', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'update_limits',
+        reviewer: 'forged@evil.test',
+        seatLimit: 30,
+        invitePaused: true,
+        aiPaused: false,
+        aiMonthlyQuotaOverride: null,
+      }),
+    }),
+    'program-review',
+    programId,
+  )
+  assert.equal(updateRes.status, 200)
+  assert.deepEqual(calls.at(-1), {
+    email: 'a@example.test',
+    path: `/api/admin/b2b/programs/${programId}/review`,
+    method: 'POST',
+    body: {
+      action: 'update_limits',
+      reviewer: 'a@example.test',
+      seatLimit: 30,
+      invitePaused: true,
+      aiPaused: false,
+      clearAiMonthlyQuotaOverride: true,
+    },
+  })
+})
+
+test('handlers de limites e clínicas encaminham corretamente e falham fechados sem role admin', async () => {
+  const calls = []
+  const mocks = { '@/lib/b2b-limits-route': { b2bLimitsRoute: async (...args) => { calls.push(args.slice(1)); return Response.json({ success: true }) } } }
+  const req = new Request('http://localhost')
+  await load('src/app/api/admin/limits/route.ts', mocks).GET(req)
+  await load('src/app/api/admin/limits/route.ts', mocks).PATCH(req)
+  await load('src/app/api/admin/b2b/programs/route.ts', mocks).GET(req)
+  await load('src/app/api/admin/b2b/programs/[programId]/review/route.ts', mocks).POST(req, { params: Promise.resolve({ programId: 'pid-1' }) })
+  assert.deepEqual(calls, [['limits'], ['limits'], ['programs'], ['program-review', 'pid-1']])
+
+  const deniedMocks = moderationMocks({
+    '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true, email: 'v@example.test', role: 'viewer' }) },
+  })
+  const deniedRoute = load('src/lib/b2b-limits-route.ts', deniedMocks)
+  assert.equal((await deniedRoute.b2bLimitsRoute(new Request('http://localhost'), 'limits')).status, 403)
+})
