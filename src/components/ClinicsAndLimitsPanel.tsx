@@ -8,6 +8,8 @@ interface RuntimeLimits {
   b2cAiDailyQuota: number
   b2bAiMonthlyPilotQuota: number
   b2bAiDailyThreadLimit: number
+  b2bPilotMaxPrograms?: number
+  b2bPilotOpen?: boolean
   updatedBy: string | null
   updatedAt: string | null
 }
@@ -108,6 +110,8 @@ export default function ClinicsAndLimitsPanel() {
   const [b2cQuotaInput, setB2cQuotaInput] = useState('25')
   const [b2bMonthlyInput, setB2bMonthlyInput] = useState('30')
   const [b2bThreadInput, setB2bThreadInput] = useState('15')
+  const [b2bPilotMaxInput, setB2bPilotMaxInput] = useState('20')
+  const [b2bPilotOpenInput, setB2bPilotOpenInput] = useState(true)
   const [globalReason, setGlobalReason] = useState('')
 
   const [statusFilter, setStatusFilter] = useState('')
@@ -155,6 +159,8 @@ export default function ClinicsAndLimitsPanel() {
       setB2cQuotaInput(String(limitsRes.limits.b2cAiDailyQuota))
       setB2bMonthlyInput(String(limitsRes.limits.b2bAiMonthlyPilotQuota))
       setB2bThreadInput(String(limitsRes.limits.b2bAiDailyThreadLimit))
+      setB2bPilotMaxInput(String(limitsRes.limits.b2bPilotMaxPrograms ?? 20))
+      setB2bPilotOpenInput(limitsRes.limits.b2bPilotOpen ?? true)
 
       const list = programsRes.programs || []
       setPrograms(list)
@@ -195,6 +201,8 @@ export default function ClinicsAndLimitsPanel() {
         b2cAiDailyQuota: Number(b2cQuotaInput),
         b2bAiMonthlyPilotQuota: Number(b2bMonthlyInput),
         b2bAiDailyThreadLimit: Number(b2bThreadInput),
+        b2bPilotMaxPrograms: Number(b2bPilotMaxInput),
+        b2bPilotOpen: b2bPilotOpenInput,
         ...(globalReason.trim() ? { reason: globalReason.trim() } : {}),
       }
       const res = await adminApi<{ success: boolean; limits: RuntimeLimits }>(
@@ -425,6 +433,39 @@ export default function ClinicsAndLimitsPanel() {
                 className={inputClass}
               />
               <span className="block text-[11px] text-slate-500">Máximo de respostas automáticas por paciente/dia.</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 md:grid-cols-2">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">Limite de clínicas no piloto do site (/empresas)</span>
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                required
+                value={b2bPilotMaxInput}
+                onChange={(e) => setB2bPilotMaxInput(e.target.value)}
+                className={inputClass}
+              />
+              <span className="block text-[11px] text-slate-500">Controla o contador público de vagas em bragasaude.online/empresas.</span>
+            </label>
+
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={b2bPilotOpenInput}
+                onChange={(e) => setB2bPilotOpenInput(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-[#007A60] focus:ring-[#00A884]"
+              />
+              <span className="space-y-0.5">
+                <span className="block text-xs font-semibold text-slate-800">
+                  Aceitar novos cadastros de clínicas pelo site oficial
+                </span>
+                <span className="block text-[11px] text-slate-500">
+                  Desmarque para pausar temporariamente novas solicitações em bragasaude.online/empresas.
+                </span>
+              </span>
             </label>
           </div>
 

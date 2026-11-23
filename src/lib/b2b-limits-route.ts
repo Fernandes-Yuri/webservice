@@ -63,6 +63,8 @@ export async function b2bLimitsRoute(
           b2cAiDailyQuota,
           b2bAiMonthlyPilotQuota,
           b2bAiDailyThreadLimit,
+          b2bPilotMaxPrograms,
+          b2bPilotOpen,
           reason,
         } = body as Record<string, unknown>
 
@@ -78,6 +80,14 @@ export async function b2bLimitsRoute(
         if (!isIntInRange(b2bAiDailyThreadLimit, 1, 500)) {
           throw new ModerationError(422, 'Limite diário por conversa IA B2B deve ser de 1 a 500.')
         }
+        if (b2bPilotMaxPrograms !== undefined && b2bPilotMaxPrograms !== null) {
+          if (!isIntInRange(b2bPilotMaxPrograms, 1, 5000)) {
+            throw new ModerationError(422, 'Limite de clínicas no piloto do site deve ser de 1 a 5000.')
+          }
+        }
+        if (b2bPilotOpen !== undefined && b2bPilotOpen !== null && typeof b2bPilotOpen !== 'boolean') {
+          throw new ModerationError(422, 'Status de abertura do piloto B2B inválido.')
+        }
         let cleanReason: string | undefined
         if (reason !== undefined && reason !== null) {
           if (typeof reason !== 'string' || reason.trim().length > 300) {
@@ -91,6 +101,8 @@ export async function b2bLimitsRoute(
           b2cAiDailyQuota,
           b2bAiMonthlyPilotQuota,
           b2bAiDailyThreadLimit,
+          ...(typeof b2bPilotMaxPrograms === 'number' ? { b2bPilotMaxPrograms } : {}),
+          ...(typeof b2bPilotOpen === 'boolean' ? { b2bPilotOpen } : {}),
           ...(cleanReason ? { reason: cleanReason } : {}),
         }
         const data = await moderationFetch(admin.email, '/api/admin/limits', {
