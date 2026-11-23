@@ -167,7 +167,10 @@ export default function ClinicsAndLimitsPanel() {
   }, [statusFilter, syncProgramDrafts])
 
   useEffect(() => {
-    void loadAll()
+    const timer = setTimeout(() => {
+      void loadAll()
+    }, 0)
+    return () => clearTimeout(timer)
   }, [loadAll])
 
   const filteredPrograms = useMemo(() => {
