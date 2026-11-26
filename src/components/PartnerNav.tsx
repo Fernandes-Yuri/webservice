@@ -7,6 +7,8 @@ import {
   Palette,
   Users,
   Calendar,
+  Bell,
+  FileLock2,
   ArrowLeft,
   FlaskConical,
   type LucideIcon,
@@ -20,6 +22,8 @@ export default function PartnerNav({ onClose }: { onClose?: () => void }) {
     { href: '/parceiro/estudio', label: 'Estúdio White-Label', icon: Palette },
     { href: '/parceiro/participantes', label: 'Participantes & Chat', icon: Users },
     { href: '/parceiro/agenda', label: 'Agenda', icon: Calendar },
+    { href: '/parceiro/lembretes', label: 'Lembretes', icon: Bell },
+    { href: '/parceiro/documentos', label: 'Documentos E2EE', icon: FileLock2 },
   ]
 
   const isActive = (href: string) =>
