@@ -53,5 +53,5 @@ export const config = {
   // AUD-WS06 (resíduo): /dashboard ficava de fora — a página só tinha o gate
   // client-side; um IP banido ou em flood de requisições não era barrado nem
   // limitado nas telas do painel. Agora o middleware cobre o painel inteiro.
-  matcher: ['/api/:path*', '/sign-in', '/recover-password', '/', '/dashboard/:path*', '/admin/:path*'],
+  matcher: ['/api/:path*', '/sign-in', '/recover-password', '/', '/dashboard/:path*', '/admin/:path*', '/parceiro/:path*'],
 }
