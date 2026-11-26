@@ -565,3 +565,71 @@ test('handlers de limites e clínicas encaminham corretamente e falham fechados 
   const deniedRoute = load('src/lib/b2b-limits-route.ts', deniedMocks)
   assert.equal((await deniedRoute.b2bLimitsRoute(new Request('http://localhost'), 'limits')).status, 403)
 })
+
+test('rotas /api/parceiro/* falham fechadas sem sessão admin ou SERVICE_TOKEN', async () => {
+  const prevToken = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = 'partner-test-secret'
+  try {
+    for (const [session, expected] of [
+      [{ valid: false }, 401],
+      [{ valid: true, email: 'v@example.test', role: 'viewer' }, 403],
+    ]) {
+      const mocks = moderationMocks({
+        '@/lib/adminAuth': { verifyAdminSessionToken: async () => session },
+      })
+      const pgw = load('src/lib/partner-gateway.ts', mocks)
+      const route = load('src/app/api/parceiro/program/route.ts', { '@/lib/partner-gateway': pgw })
+      const res = await route.GET(new Request('http://localhost/api/parceiro/program'))
+      assert.equal(res.status, expected)
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+    }
+
+    process.env.SERVICE_TOKEN = ''
+    const pgwNoSecret = load('src/lib/partner-gateway.ts', moderationMocks())
+    const routeNoSecret = load('src/app/api/parceiro/program/route.ts', { '@/lib/partner-gateway': pgwNoSecret })
+    assert.equal((await routeNoSecret.GET(new Request('http://localhost'))).status, 503)
+  } finally {
+    process.env.SERVICE_TOKEN = prevToken
+  }
+})
+
+test('partnerSandboxFetch bloqueia rotas admin e assina X-Admin-Identity no escopo sandbox', async () => {
+  const crypto = require('crypto')
+  const prevToken = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = 'partner-test-secret'
+  const called = []
+  try {
+    const pgw = load(
+      'src/lib/partner-gateway.ts',
+      moderationMocks(),
+      async (url, init) => {
+        called.push({ url, headers: init.headers })
+        return { ok: true, json: async () => ({ participants: [] }) }
+      },
+    )
+    await assert.rejects(
+      () => pgw.partnerSandboxFetch('a@example.test', '/api/admin/b2b/programs'),
+      (err) => err.status === 403,
+    )
+    assert.equal(called.length, 0)
+
+    await pgw.partnerSandboxFetch('a@example.test', '/api/internal/partner-sandbox/participants?limit=10')
+    assert.equal(called.length, 1)
+    assert.match(called[0].url, /\/api\/internal\/partner-sandbox\/participants\?limit=10$/)
+    const [encoded, sig] = called[0].headers['X-Admin-Identity'].split('.')
+    assert.equal(sig, crypto.createHmac('sha256', 'partner-test-secret').update(encoded).digest('hex'))
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString())
+    assert.equal(payload.path, '/api/internal/partner-sandbox/participants')
+    assert.equal(payload.email, 'a@example.test')
+
+    const msgRoute = load('src/app/api/parceiro/participants/[patientId]/messages/route.ts', {
+      '@/lib/partner-gateway': pgw,
+    })
+    const badRes = await msgRoute.GET(new Request('http://localhost'), {
+      params: Promise.resolve({ patientId: '../admin' }),
+    })
+    assert.equal(badRes.status, 422)
+  } finally {
+    process.env.SERVICE_TOKEN = prevToken
+  }
+})

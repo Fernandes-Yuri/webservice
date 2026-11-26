@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { BarChart3, Building2, Users, ShieldAlert, Newspaper, Flag, LogOut, type LucideIcon } from 'lucide-react'
+import { BarChart3, Building2, Users, ShieldAlert, Newspaper, Flag, LogOut, FlaskConical, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 
 export default function DashboardNav({ onClose }: { onClose?: () => void }) {
@@ -86,6 +86,20 @@ export default function DashboardNav({ onClose }: { onClose?: () => void }) {
             {label}
           </Link>
         ))}
+
+        <div className="pt-4 mt-4 border-t border-slate-100">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-600">
+            Homologação
+          </p>
+          <Link
+            href="/parceiro"
+            onClick={onClose}
+            className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-amber-800 bg-amber-50/70 hover:bg-amber-100/80 transition-all"
+          >
+            <FlaskConical size={18} />
+            Portal Parceiro (Teste)
+          </Link>
+        </div>
       </nav>
 
       {/* User Footer */}

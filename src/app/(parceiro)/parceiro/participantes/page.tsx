@@ -1,0 +1,300 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { Users, Send, Bot, UserCheck, RefreshCw, AlertCircle } from 'lucide-react'
+import { partnerApiFetch } from '@/lib/partner-client'
+
+interface ParticipantItem {
+  patientUserId: string
+  displayName?: string | null
+  email?: string | null
+  enrolledAt?: string | null
+  sharedCategories?: string[]
+}
+
+interface DirectMessage {
+  messageId: string
+  senderRole: string
+  body: string
+  createdAt: string
+}
+
+interface ThreadSummary {
+  mode?: string
+}
+
+export default function PartnerParticipantsPage() {
+  const [participants, setParticipants] = useState<ParticipantItem[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
+  const [messages, setMessages] = useState<DirectMessage[]>([])
+  const [threadMode, setThreadMode] = useState<string>('HUMAN_ACTIVE')
+  const [messageInput, setMessageInput] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const loadParticipants = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await partnerApiFetch<{ participants: ParticipantItem[] }>(
+        '/api/parceiro/participants',
+      )
+      const list = res.participants || []
+      setParticipants(list)
+      if (list.length > 0 && !selectedId) {
+        setSelectedId(list[0].patientUserId)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao listar participantes.')
+    } finally {
+      setLoading(false)
+    }
+  }, [selectedId])
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      void loadParticipants()
+    })
+  }, [loadParticipants])
+
+  const loadParticipantDetail = useCallback(async (patientId: string) => {
+    try {
+      const [sumRes, msgRes] = await Promise.all([
+        partnerApiFetch<Record<string, unknown>>(
+          `/api/parceiro/participants/${patientId}/summary`,
+        ).catch(() => null),
+        partnerApiFetch<{
+          messages: DirectMessage[]
+          thread?: ThreadSummary | null
+        }>(`/api/parceiro/participants/${patientId}/messages`),
+      ])
+      setSummary(sumRes)
+      setMessages(msgRes.messages || [])
+      setThreadMode(msgRes.thread?.mode || 'HUMAN_ACTIVE')
+      await partnerApiFetch(`/api/parceiro/participants/${patientId}/messages/read`, {
+        method: 'POST',
+      }).catch(() => null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar conversa.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (selectedId) {
+      void Promise.resolve().then(() => {
+        void loadParticipantDetail(selectedId)
+      })
+    }
+  }, [selectedId, loadParticipantDetail])
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedId || !messageInput.trim()) return
+    setSending(true)
+    try {
+      await partnerApiFetch(`/api/parceiro/participants/${selectedId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ body: messageInput.trim() }),
+      })
+      setMessageInput('')
+      await loadParticipantDetail(selectedId)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao enviar mensagem.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const handleHandoff = async (mode: 'HUMAN_ACTIVE' | 'AI_ACTIVE') => {
+    if (!selectedId) return
+    try {
+      await partnerApiFetch(`/api/parceiro/participants/${selectedId}/chat-handoff`, {
+        method: 'POST',
+        body: JSON.stringify({ mode }),
+      })
+      setThreadMode(mode)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao alternar atendimento.')
+    }
+  }
+
+  return (
+    <div className="max-w-6xl space-y-6">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Participantes & Chat Direto</h1>
+          <p className="text-sm text-slate-500">
+            Pacientes vinculados ao programa TEST-B2B1, resumo autorizado e handoff IA.
+          </p>
+        </div>
+        <button
+          onClick={() => void loadParticipants()}
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw size={14} />
+          Atualizar
+        </button>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <AlertCircle size={16} />
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Lista de participantes */}
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="border-b border-slate-100 px-4 py-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <Users size={15} />
+            Vinculados ({participants.length})
+          </div>
+          {loading ? (
+            <div className="p-6 text-sm text-slate-500">Carregando participantes...</div>
+          ) : participants.length === 0 ? (
+            <div className="p-6 text-sm text-slate-500">Nenhum participante vinculado.</div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {participants.map((p) => (
+                <button
+                  key={p.patientUserId}
+                  onClick={() => setSelectedId(p.patientUserId)}
+                  className={`w-full text-left px-4 py-3.5 transition ${
+                    selectedId === p.patientUserId
+                      ? 'bg-teal-50 border-l-4 border-[#00695C]'
+                      : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-slate-900 truncate">
+                    {p.displayName || p.email || p.patientUserId}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate mt-0.5">
+                    {p.patientUserId}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Chat e Resumo */}
+        <div className="lg:col-span-2 space-y-4">
+          {selectedId ? (
+            <>
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-400 uppercase">
+                    Modo da Conversa
+                  </p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {threadMode === 'AI_ACTIVE'
+                      ? 'Recepção Virtual IA ativa'
+                      : 'Atendimento Humano ativo'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void handleHandoff('HUMAN_ACTIVE')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      threadMode === 'HUMAN_ACTIVE'
+                        ? 'bg-[#00695C] text-white'
+                        : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <UserCheck size={14} />
+                    Assumir Humano
+                  </button>
+                  <button
+                    onClick={() => void handleHandoff('AI_ACTIVE')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      threadMode === 'AI_ACTIVE'
+                        ? 'bg-indigo-600 text-white'
+                        : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Bot size={14} />
+                    Devolver para IA
+                  </button>
+                </div>
+              </div>
+
+              {summary && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Resumo Autorizado
+                  </p>
+                  <pre className="text-xs text-slate-700 bg-slate-50 rounded-xl p-3 overflow-x-auto max-h-40">
+                    {JSON.stringify(summary, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-slate-200 bg-white flex flex-col h-[420px]">
+                <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                  {messages.length === 0 ? (
+                    <p className="text-sm text-slate-400 text-center mt-12">
+                      Nenhuma mensagem nesta conversa ainda.
+                    </p>
+                  ) : (
+                    messages.map((m) => {
+                      const isPartner = m.senderRole === 'PARTNER' || m.senderRole === 'AI_RECEPTIONIST'
+                      return (
+                        <div
+                          key={m.messageId}
+                          className={`flex flex-col max-w-[80%] ${
+                            isPartner ? 'ml-auto items-end' : 'mr-auto items-start'
+                          }`}
+                        >
+                          <span className="text-[10px] font-semibold text-slate-400 mb-0.5">
+                            {m.senderRole}
+                          </span>
+                          <div
+                            className={`rounded-2xl px-3.5 py-2 text-sm ${
+                              isPartner
+                                ? 'bg-[#00695C] text-white'
+                                : 'bg-slate-100 text-slate-800'
+                            }`}
+                          >
+                            {m.body}
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSendMessage}
+                  className="border-t border-slate-100 p-3 flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={messageInput}
+                    onChange={(e) => setMessageInput(e.target.value)}
+                    placeholder="Escreva uma resposta direta..."
+                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !messageInput.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+                  >
+                    <Send size={15} />
+                    Enviar
+                  </button>
+                </form>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+              Selecione um participante para visualizar o resumo e conversar.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
