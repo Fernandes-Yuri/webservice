@@ -633,3 +633,44 @@ test('partnerSandboxFetch bloqueia rotas admin e assina X-Admin-Identity no esco
     process.env.SERVICE_TOKEN = prevToken
   }
 })
+
+test('rotas de vídeo LiveKit, documentos E2EE e lembretes validam sessão e parâmetros', async () => {
+  const prevToken = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = 'partner-test-secret'
+  const called = []
+  try {
+    const pgw = load(
+      'src/lib/partner-gateway.ts',
+      moderationMocks(),
+      async (url) => {
+        called.push(url)
+        return { ok: true, json: async () => ({ ok: true }) }
+      },
+    )
+
+    const remRoute = load('src/app/api/parceiro/reminders/route.ts', { '@/lib/partner-gateway': pgw })
+    assert.equal((await remRoute.GET(new Request('http://localhost'))).status, 200)
+    assert.match(called.at(-1), /\/api\/internal\/partner-sandbox\/reminders$/)
+
+    const docRoute = load('src/app/api/parceiro/documents/[docId]/download-url/route.ts', {
+      '@/lib/partner-gateway': pgw,
+    })
+    assert.equal(
+      (await docRoute.GET(new Request('http://localhost'), { params: Promise.resolve({ docId: '../x' }) })).status,
+      422,
+    )
+
+    const callJoinRoute = load('src/app/api/parceiro/calls/[callId]/join/route.ts', {
+      '@/lib/partner-gateway': pgw,
+    })
+    assert.equal(
+      (await callJoinRoute.POST(new Request('http://localhost', { method: 'POST', body: '{}' }), {
+        params: Promise.resolve({ callId: 'call-123' }),
+      })).status,
+      200,
+    )
+    assert.match(called.at(-1), /\/api\/internal\/partner-sandbox\/calls\/call-123\/join$/)
+  } finally {
+    process.env.SERVICE_TOKEN = prevToken
+  }
+})
