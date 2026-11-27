@@ -2,8 +2,8 @@
 
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
-import { Calendar, Check, X, CheckCheck, Video, RefreshCw, AlertCircle } from 'lucide-react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Calendar, Check, X, CheckCheck, Video, RefreshCw, AlertCircle, Plus } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
 
 interface AppointmentItem {
@@ -19,12 +19,18 @@ interface AppointmentItem {
   status: string
 }
 
+interface ParticipantOption {
+  patientUserId: string
+  displayName?: string | null
+}
+
 const MODALITY_LABELS: Record<string, string> = {
   IN_PERSON: 'Presencial',
   REMOTE: 'Teleconsulta (Remoto)',
 }
 
 const STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Solicitado',
   REQUESTED: 'Solicitado',
   CONFIRMED: 'Confirmado',
   RESCHEDULE_REQUESTED: 'Reagendamento',
@@ -33,6 +39,7 @@ const STATUS_LABELS: Record<string, string> = {
 }
 
 const STATUS_BADGE_CLASSES: Record<string, string> = {
+  PENDING: 'bg-amber-100 text-amber-800',
   REQUESTED: 'bg-amber-100 text-amber-800',
   CONFIRMED: 'bg-emerald-100 text-emerald-800',
   RESCHEDULE_REQUESTED: 'bg-sky-100 text-sky-800',
@@ -43,6 +50,11 @@ const STATUS_BADGE_CLASSES: Record<string, string> = {
 function getSafePatientName(appt: AppointmentItem): string {
   const name = appt.patientName?.trim()
   return name && name.length > 0 ? name : 'Participante'
+}
+
+function getSafeParticipantLabel(p: ParticipantOption, index: number): string {
+  const name = p.displayName?.trim()
+  return name && name.length > 0 ? name : `Participante #${index + 1}`
 }
 
 function formatScheduledAt(iso?: string | null): string | null {
@@ -75,6 +87,7 @@ function getStatusLabel(status: string): string {
 }
 
 function PartnerAgendaContent() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const modalityQuery = searchParams.get('modality')
   const defaultModality =
@@ -90,6 +103,18 @@ function PartnerAgendaContent() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+
+  // Modal de criação pela clínica
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [participants, setParticipants] = useState<ParticipantOption[]>([])
+  const [loadingParticipants, setLoadingParticipants] = useState(false)
+  const [selectedPatientId, setSelectedPatientId] = useState('')
+  const [newModality, setNewModality] = useState<'REMOTE' | 'IN_PERSON'>('REMOTE')
+  const [immediateSlot, setImmediateSlot] = useState(true)
+  const [scheduledDateTime, setScheduledDateTime] = useState('')
+  const [partnerNote, setPartnerNote] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
 
   const modalityFilter =
     modalityOverride && modalityOverride.query === modalityQuery
@@ -123,6 +148,96 @@ function PartnerAgendaContent() {
       void loadAppointments()
     })
   }, [loadAppointments])
+
+  const openCreateModal = async () => {
+    setShowCreateModal(true)
+    setCreateError(null)
+    setNewModality(modalityFilter === 'IN_PERSON' ? 'IN_PERSON' : 'REMOTE')
+    setImmediateSlot(true)
+    setScheduledDateTime('')
+    setPartnerNote('')
+    setLoadingParticipants(true)
+    try {
+      const res = await partnerApiFetch<{ participants: ParticipantOption[] }>(
+        '/api/parceiro/participants',
+      )
+      const list = res.participants || []
+      setParticipants(list)
+      if (list.length > 0) {
+        setSelectedPatientId((prev) => prev || list[0].patientUserId)
+      }
+    } catch (err) {
+      setCreateError(
+        err instanceof Error ? err.message : 'Não foi possível carregar participantes.',
+      )
+    } finally {
+      setLoadingParticipants(false)
+    }
+  }
+
+  const handleCreateAppointment = async (startVideoNow: boolean) => {
+    if (!selectedPatientId) {
+      setCreateError('Selecione um participante vinculado.')
+      return
+    }
+    let scheduledAtIso: string | undefined
+    let requestedSlotText = 'Atendimento imediato'
+
+    if (!immediateSlot) {
+      if (!scheduledDateTime) {
+        setCreateError('Informe a data e o horário ou marque Atendimento imediato.')
+        return
+      }
+      const parsed = new Date(scheduledDateTime)
+      if (Number.isNaN(parsed.getTime())) {
+        setCreateError('Data e horário inválidos.')
+        return
+      }
+      scheduledAtIso = parsed.toISOString()
+      requestedSlotText = parsed.toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    }
+
+    setCreating(true)
+    setCreateError(null)
+    try {
+      const modalityToSend = startVideoNow ? 'REMOTE' : newModality
+      const res = await partnerApiFetch<{ appointment: AppointmentItem }>(
+        '/api/parceiro/appointments',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            patientUserId: selectedPatientId,
+            modality: modalityToSend,
+            requestedSlotText,
+            scheduledAt: scheduledAtIso,
+            partnerNote: partnerNote.trim() || undefined,
+            confirmImmediately: true,
+          }),
+        },
+      )
+      const created = res.appointment
+      setShowCreateModal(false)
+      if (startVideoNow && created?.appointmentId) {
+        router.push(
+          `/parceiro/video/${created.appointmentId}?patientId=${encodeURIComponent(created.patientUserId)}`,
+        )
+        return
+      }
+      await loadAppointments()
+    } catch (err) {
+      setCreateError(
+        err instanceof Error ? err.message : 'Erro ao criar agendamento.',
+      )
+    } finally {
+      setCreating(false)
+    }
+  }
 
   const handleDecision = async (
     appointmentId: string,
@@ -159,6 +274,14 @@ function PartnerAgendaContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openCreateModal()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#00554A] transition"
+          >
+            <Plus size={14} />
+            + Novo Agendamento / Teleconsulta
+          </button>
           <select
             aria-label="Filtrar por modalidade"
             value={modalityFilter}
@@ -178,7 +301,7 @@ function PartnerAgendaContent() {
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
           >
             <option value="ALL">Todos os status</option>
-            <option value="REQUESTED">Solicitados</option>
+            <option value="PENDING">Solicitados</option>
             <option value="CONFIRMED">Confirmados</option>
             <option value="RESCHEDULE_REQUESTED">Reagendamento</option>
             <option value="COMPLETED">Concluídos</option>
@@ -301,7 +424,7 @@ function PartnerAgendaContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {appt.status === 'REQUESTED' && (
+                {(appt.status === 'PENDING' || appt.status === 'REQUESTED') && (
                   <>
                     <button
                       disabled={updatingId === appt.appointmentId}
@@ -346,6 +469,174 @@ function PartnerAgendaContent() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Modal: Novo Agendamento / Teleconsulta */}
+      {showCreateModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-appointment-title"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="create-appointment-title" className="text-lg font-bold text-slate-900">
+                Novo Agendamento / Teleconsulta
+              </h2>
+              <button
+                type="button"
+                aria-label="Fechar modal"
+                onClick={() => setShowCreateModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {createError && (
+              <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+                <AlertCircle size={15} />
+                {createError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Participante
+                </label>
+                {loadingParticipants ? (
+                  <p className="text-xs text-slate-500">Carregando participantes...</p>
+                ) : participants.length === 0 ? (
+                  <p className="text-xs text-amber-700">
+                    Nenhum participante vinculado ao programa.
+                  </p>
+                ) : (
+                  <select
+                    value={selectedPatientId}
+                    onChange={(e) => setSelectedPatientId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-600 focus:outline-none"
+                  >
+                    {participants.map((p, idx) => (
+                      <option key={p.patientUserId} value={p.patientUserId}>
+                        {getSafeParticipantLabel(p, idx)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Modalidade
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewModality('REMOTE')}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      newModality === 'REMOTE'
+                        ? 'border-[#00695C] bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Teleconsulta (Remoto)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewModality('IN_PERSON')}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      newModality === 'IN_PERSON'
+                        ? 'border-[#00695C] bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Presencial
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Data e Horário
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={immediateSlot}
+                    onChange={(e) => setImmediateSlot(e.target.checked)}
+                    className="rounded border-slate-300 text-[#00695C] focus:ring-[#00695C]"
+                  />
+                  Atendimento imediato / Agora
+                </label>
+                {!immediateSlot && (
+                  <input
+                    type="datetime-local"
+                    value={scheduledDateTime}
+                    onChange={(e) => setScheduledDateTime(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-600 focus:outline-none"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Observação (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={partnerNote}
+                  onChange={(e) => setPartnerNote(e.target.value)}
+                  placeholder="Ex.: Retorno de acompanhamento ou orientações iniciais..."
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={creating}
+                onClick={() => setShowCreateModal(false)}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              {newModality === 'REMOTE' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={creating || participants.length === 0}
+                    onClick={() => void handleCreateAppointment(false)}
+                    className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
+                  >
+                    Agendar Teleconsulta
+                  </button>
+                  <button
+                    type="button"
+                    disabled={creating || participants.length === 0}
+                    onClick={() => void handleCreateAppointment(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+                  >
+                    <Video size={14} />
+                    Criar e Iniciar Vídeo Agora
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={creating || participants.length === 0}
+                  onClick={() => void handleCreateAppointment(false)}
+                  className="rounded-xl bg-[#00695C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+                >
+                  Agendar Presencial
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
