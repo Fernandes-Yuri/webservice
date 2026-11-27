@@ -729,6 +729,36 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
     )
     assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments\?status=CONFIRMED$/)
 
+    assert.equal(
+      (
+        await listRoute.POST(
+          new Request('http://localhost/api/parceiro/appointments', {
+            method: 'POST',
+            body: JSON.stringify(['invalido']),
+          }),
+        )
+      ).status,
+      422,
+    )
+
+    const createPayload = {
+      patientUserId: 'patient-1',
+      modality: 'REMOTE',
+      requestedSlotText: 'Atendimento imediato',
+      confirmImmediately: true,
+    }
+    const createRes = await listRoute.POST(
+      new Request('http://localhost/api/parceiro/appointments', {
+        method: 'POST',
+        body: JSON.stringify(createPayload),
+      }),
+    )
+    assert.equal(createRes.status, 201)
+    assert.equal(createRes.headers.get('cache-control'), 'no-store')
+    assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments$/)
+    assert.equal(called.at(-1).method, 'POST')
+    assert.deepEqual(called.at(-1).body, createPayload)
+
     const patchRoute = load('src/app/api/parceiro/appointments/[appointmentId]/route.ts', {
       '@/lib/partner-gateway': pgw,
     })
