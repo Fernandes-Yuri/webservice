@@ -795,6 +795,14 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
     assert.match(agendaSrc, /\bpartnerNote\b/)
     assert.doesNotMatch(agendaSrc, /\bappt\.id\b/)
     assert.doesNotMatch(agendaSrc, /\bpatientDisplayName\b/)
+
+    const videoSrc = fs.readFileSync(
+      path.join(__dirname, 'src/app/(parceiro)/parceiro/video/[appointmentId]/page.tsx'),
+      'utf8',
+    )
+    assert.match(videoSrc, /\bextractVideoSession\b/)
+    assert.match(videoSrc, /\/api\/parceiro\/calls\/active/)
+    assert.doesNotMatch(videoSrc, /const session = res\.call\b/)
   } finally {
     process.env.SERVICE_TOKEN = prevToken
   }
