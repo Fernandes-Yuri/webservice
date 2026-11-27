@@ -56,6 +56,11 @@ export async function middleware(req: NextRequest) {
   if (host === 'admin.bragasaude.online' && !asset && !['/sign-in', '/dashboard', '/admin', '/api/admin', '/api/auth', '/api/feedback'].some(within)) {
     return new NextResponse('Not Found', { status: 404 })
   }
+  if (path === '/api/public/parceiro/logo') {
+    if (!slug) return new NextResponse('Not Found', { status: 404 })
+    headers.set('x-partner-slug', slug)
+    return NextResponse.next({ request: { headers } })
+  }
   if (slug) {
     headers.set('x-partner-slug', slug)
     if (['/dashboard', '/admin', '/api/admin'].some(within)) return new NextResponse('Not Found', { status: 404 })

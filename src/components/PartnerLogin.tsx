@@ -2,9 +2,11 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import QRCode from 'qrcode'
+import PartnerBrandMark from '@/components/PartnerBrandMark'
+import { partnerBrandColors } from '@/lib/partner-brand'
 
 type Setup = { secret: string; otpauthUri: string; recoveryCodes: string[] }
-export default function PartnerLogin({ name, color, activation = false }: { name: string; color?: string; activation?: boolean }) {
+export default function PartnerLogin({ programName, primaryColor, logoSrc, activation = false }: { programName: string; primaryColor?: string; logoSrc?: string; activation?: boolean }) {
   const router = useRouter()
   const [step, setStep] = useState(activation ? 'activate' : 'password')
   const [setup, setSetup] = useState<Setup | null>(null)
@@ -40,10 +42,14 @@ export default function PartnerLogin({ name, color, activation = false }: { name
     catch (e) { setError(e instanceof Error ? e.message : 'Falha ao ativar.') }
     finally { setBusy(false) }
   }
-  return <main className="m-auto w-full max-w-lg space-y-5 rounded-xl bg-white p-8 shadow" style={{ borderTop: `6px solid ${/^#[0-9a-f]{6}$/i.test(color || '') ? color : '#00695c'}` }}>
-    <h1 className="text-2xl font-bold">{name}</h1>
+  const brandColors = partnerBrandColors(primaryColor)
+  return <main className="m-auto w-full max-w-lg space-y-5 rounded-xl bg-white p-8 shadow" style={{ borderTop: `6px solid ${brandColors.backgroundColor}` }}>
+    <div className="flex items-center gap-3">
+      <PartnerBrandMark programName={programName} primaryColor={primaryColor} logoSrc={logoSrc} />
+      <h1 className="text-2xl font-bold">{programName}</h1>
+    </div>
     <h2>{step === 'activate' ? 'Ative a autenticação em duas etapas' : 'Entrar no Portal do Parceiro'}</h2>
-    {step === 'activate' && !setup && <div className="space-y-3"><button disabled={busy} onClick={enroll}>Configurar aplicativo autenticador</button><button className="block" onClick={() => setStep('challenge')}>Já tenho autenticador: informar código</button></div>}
+    {step === 'activate' && !setup && <div className="space-y-3"><button className="rounded px-4 py-2 disabled:opacity-50" style={brandColors} disabled={busy} onClick={enroll}>Configurar aplicativo autenticador</button><button className="block" onClick={() => setStep('challenge')}>Já tenho autenticador: informar código</button></div>}
     {setup && <section className="space-y-3">
       <p>Escaneie o QR Code com seu autenticador ou digite o segredo manualmente.</p>
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -59,7 +65,7 @@ export default function PartnerLogin({ name, color, activation = false }: { name
         <label className="block">E-mail<input className="block w-full rounded border p-2" name="email" type="email" autoComplete="username" required maxLength={254} /></label>
         <label className="block">Senha<input className="block w-full rounded border p-2" name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>
       </> : (step === 'challenge' || setup) && <label className="block">{step === 'activate' ? 'Primeiro código de 6 dígitos' : 'Código do autenticador ou de recuperação'}<input className="block w-full rounded border p-2" name="code" autoComplete="one-time-code" required pattern={step === 'activate' ? '[0-9]{6}' : '([0-9]{6}|[a-f0-9]{32})'} maxLength={32} /></label>}
-      {(step !== 'activate' || setup) && <button className="rounded bg-teal-800 px-4 py-2 text-white disabled:opacity-50" disabled={busy || (step === 'activate' && !saved)}>{busy ? 'Aguarde...' : 'Continuar'}</button>}
+      {(step !== 'activate' || setup) && <button className="rounded px-4 py-2 disabled:opacity-50" style={brandColors} disabled={busy || (step === 'activate' && !saved)}>{busy ? 'Aguarde...' : 'Continuar'}</button>}
     </form>
     {error && <p role="alert">{error}</p>}
     {step !== 'password' && <button onClick={async () => { await fetch('/api/parceiro/logout', { method: 'POST' }); sessionStorage.removeItem('braga_partner_e2ee_jwk_v1'); router.replace('/entrar') }}>Sair e entrar novamente</button>}
