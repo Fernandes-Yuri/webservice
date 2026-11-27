@@ -148,19 +148,14 @@ export default function PartnerStudioPage() {
   }, [])
 
   // Carrega a logo customizada através do proxy do parceiro (mesma origem,
-  // sessão administrativa) para evitar 401/ERR_BLOCKED_BY_ORB na URL direta
+  // sessão do parceiro) para evitar 401/ERR_BLOCKED_BY_ORB na URL direta
   // do storage do gateway.
   useEffect(() => {
     let active = true
     let objectUrl: string | null = null
     if (logoUrl) {
-      const token = typeof window !== 'undefined'
-        ? sessionStorage.getItem('braga_admin_token')
-        : null
-      if (token) {
-        fetch('/api/parceiro/program/logo', {
-          headers: { Authorization: `Bearer ${token}` },
-        })
+      {
+        fetch('/api/parceiro/program/logo', { credentials: 'same-origin' })
           .then(async (res) => {
             if (!active || !res.ok) return
             const blob = await res.blob()
@@ -235,7 +230,7 @@ export default function PartnerStudioPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Estúdio White-Label</h1>
         <p className="text-sm text-slate-500">
-          Configure marca, assistente virtual, políticas da recepção IA e prévia do app para TEST-B2B1.
+          Configure marca, assistente virtual, políticas da recepção IA e prévia do app da clínica.
         </p>
       </div>
 
@@ -356,7 +351,7 @@ export default function PartnerStudioPage() {
               <Palette size={18} className="text-teal-700" />
               <h2>Recursos do Programa (experienceConfig.features)</h2>
               <p className="text-xs text-slate-500 ml-2">
-                Habilite/desabilite módulos do programa TEST-B2B1. Salvos em
+                Habilite/desabilite módulos do programa da clínica. Salvos em
                 experienceConfig.features.
               </p>
             </div>

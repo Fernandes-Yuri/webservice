@@ -4,20 +4,12 @@ export async function partnerApiFetch<T = unknown>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const token =
-    typeof window !== 'undefined'
-      ? sessionStorage.getItem('braga_admin_token')
-      : null
-
-  if (!token) {
-    throw new Error('Sessão administrativa expirada. Faça login novamente.')
-  }
-
   const res = await fetch(path, {
     ...init,
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+
       ...(init?.headers || {}),
     },
   })

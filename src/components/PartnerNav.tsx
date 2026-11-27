@@ -2,7 +2,7 @@
 
 import { Suspense } from 'react'
 import Link from 'next/link'
-import { usePathname, useSearchParams } from 'next/navigation'
+import { usePathname, useSearchParams, useRouter } from 'next/navigation'
 import {
   LayoutDashboard,
   Palette,
@@ -67,6 +67,7 @@ function PartnerNavLinks({ onClose }: { onClose?: () => void }) {
 }
 
 export default function PartnerNav({ onClose }: { onClose?: () => void }) {
+  const router = useRouter()
   return (
     <aside className="flex min-h-screen w-64 flex-col border-r border-slate-200 bg-white text-slate-900">
       <div className="border-b border-slate-100 px-5 py-5">
@@ -79,12 +80,12 @@ export default function PartnerNav({ onClose }: { onClose?: () => void }) {
               Portal do Parceiro
             </h1>
             <p className="text-[11px] leading-tight text-emerald-700 font-medium">
-              Sandbox · TEST-B2B1
+              Acesso protegido por 2FA
             </p>
           </div>
         </div>
         <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] text-amber-900">
-          <span className="font-semibold">Modo Teste</span> · testeb2b@teste.com
+          Sua clínica
         </div>
       </div>
 
@@ -98,14 +99,13 @@ export default function PartnerNav({ onClose }: { onClose?: () => void }) {
       </nav>
 
       <div className="border-t border-slate-100 px-3 pb-5 pt-4">
-        <Link
-          href="/dashboard"
-          onClick={onClose}
+        <button
+          onClick={async () => { await fetch('/api/parceiro/logout', { method: 'POST' }); sessionStorage.removeItem('braga_partner_e2ee_jwk_v1'); router.replace('/entrar') }}
           className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition-all hover:bg-slate-100 hover:text-slate-900"
         >
           <ArrowLeft size={18} />
-          Voltar para Admin
-        </Link>
+          Sair do portal
+        </button>
       </div>
     </aside>
   )

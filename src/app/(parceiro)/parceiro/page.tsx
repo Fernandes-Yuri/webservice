@@ -53,7 +53,7 @@ export default function PartnerOverviewPage() {
   }, [])
 
   const copyCode = async () => {
-    const code = program?.inviteCode || 'TEST-B2B1'
+    const code = program?.inviteCode || ''
     try {
       await navigator.clipboard.writeText(code)
       setCopied(true)
@@ -66,7 +66,7 @@ export default function PartnerOverviewPage() {
   if (loading) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-        Carregando visão geral do programa sandbox...
+        Carregando visão geral do programa...
       </div>
     )
   }
@@ -76,7 +76,7 @@ export default function PartnerOverviewPage() {
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 flex items-start gap-3 text-sm text-red-800">
         <AlertCircle size={18} className="mt-0.5 flex-shrink-0" />
         <div>
-          <p className="font-semibold">Não foi possível carregar o programa TEST-B2B1</p>
+          <p className="font-semibold">Não foi possível carregar o programa da clínica</p>
           <p className="mt-1 text-red-700">{error}</p>
         </div>
       </div>
@@ -86,7 +86,7 @@ export default function PartnerOverviewPage() {
   if (!program) {
     return (
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900">
-        Nenhum programa ativo encontrado para a conta sandbox <code className="font-mono">TEST-B2B1</code>.
+        Nenhum programa ativo encontrado para esta clínica.
       </div>
     )
   }
@@ -112,7 +112,7 @@ export default function PartnerOverviewPage() {
               Código de Convite
             </p>
             <p className="font-mono text-base font-bold text-slate-900">
-              {program.inviteCode || 'TEST-B2B1'}
+              {program.inviteCode || 'Não disponível'}
             </p>
           </div>
           <button

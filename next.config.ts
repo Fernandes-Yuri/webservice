@@ -50,6 +50,15 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // Portal needs camera/microphone and the tenant's LiveKit/storage origins.
+        // Keep the restrictive Admin policy above unchanged.
+        source: "/parceiro/:path*",
+        headers: [
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
+          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https: wss:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';" },
+        ],
+      },
     ];
   },
 };

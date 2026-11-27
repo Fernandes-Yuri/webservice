@@ -41,6 +41,7 @@ test('metadados do visitante são assinados sem colocar credenciais na telemetri
 function moderationMocks(overrides = {}) {
   class ModerationError extends Error { constructor(status, message) { super(message); this.status = status } }
   return {
+    '@/lib/partnerAuth': { readPartnerSession: async () => ({ userId: 'uid', email: 'a@example.test', programId: 'pid', portalSlug: 'clinic', sessionVersion: 1, mfaVerified: true }), samePartnerOrigin: () => true },
     '@/lib/adminAuth': { verifyAdminSessionToken: async () => ({ valid: true, email: 'a@example.test', role: 'admin' }) },
     '@/lib/gateway': { ModerationError, moderationFetch: async () => ({ success: true }) },
     '@/lib/rate-limiter': { getClientIp: () => '203.0.113.9', checkRateLimit: () => ({ allowed: true }) },
@@ -172,7 +173,7 @@ function load(file, mocks = {}, fetchMock = global.fetch) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText
   const testModule = { exports: {} }
-  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, TextEncoder, console, setTimeout, clearTimeout, AbortController, Request, Response, URL, URLSearchParams, fetch: fetchMock }
+  const context = { module: testModule, exports: testModule.exports, require: id => id in mocks ? mocks[id] : require(id), process, Buffer, Date, TextEncoder, console, setTimeout, clearTimeout, AbortController, AbortSignal, Headers, crypto: require("node:crypto").webcrypto, btoa, atob, Request, Response, URL, URLSearchParams, fetch: fetchMock }
   vm.runInNewContext(source, context, { filename })
   return testModule.exports
 }
@@ -620,16 +621,16 @@ test('handlers de limites e clínicas encaminham corretamente e falham fechados 
   assert.equal((await deniedRoute.b2bLimitsRoute(new Request('http://localhost'), 'limits')).status, 403)
 })
 
-test('rotas /api/parceiro/* falham fechadas sem sessão admin ou SERVICE_TOKEN', async () => {
+test('rotas /api/parceiro/* falham fechadas sem sessão do parceiro ou SERVICE_TOKEN', async () => {
   const prevToken = process.env.SERVICE_TOKEN
   process.env.SERVICE_TOKEN = 'partner-test-secret'
   try {
     for (const [session, expected] of [
-      [{ valid: false }, 401],
-      [{ valid: true, email: 'v@example.test', role: 'viewer' }, 403],
+      [null, 401],
+      [{ mfaVerified: false }, 403],
     ]) {
       const mocks = moderationMocks({
-        '@/lib/adminAuth': { verifyAdminSessionToken: async () => session },
+        '@/lib/partnerAuth': { readPartnerSession: async () => session, samePartnerOrigin: () => true },
       })
       const pgw = load('src/lib/partner-gateway.ts', mocks)
       const route = load('src/app/api/parceiro/program/route.ts', { '@/lib/partner-gateway': pgw })
@@ -647,16 +648,16 @@ test('rotas /api/parceiro/* falham fechadas sem sessão admin ou SERVICE_TOKEN',
   }
 })
 
-test('rota /api/parceiro/program/logo exige sessão admin e SERVICE_TOKEN', async () => {
+test('rota /api/parceiro/program/logo exige sessão do parceiro e SERVICE_TOKEN', async () => {
   const prevToken = process.env.SERVICE_TOKEN
   process.env.SERVICE_TOKEN = 'partner-test-secret'
   try {
     for (const [session, expected] of [
-      [{ valid: false }, 401],
-      [{ valid: true, email: 'v@example.test', role: 'viewer' }, 403],
+      [null, 401],
+      [{ mfaVerified: false }, 403],
     ]) {
       const mocks = moderationMocks({
-        '@/lib/adminAuth': { verifyAdminSessionToken: async () => session },
+        '@/lib/partnerAuth': { readPartnerSession: async () => session, samePartnerOrigin: () => true },
       })
       const pgw = load('src/lib/partner-gateway.ts', mocks)
       const route = load('src/app/api/parceiro/program/logo/route.ts', {
@@ -678,7 +679,7 @@ test('rota /api/parceiro/program/logo exige sessão admin e SERVICE_TOKEN', asyn
   }
 })
 
-test('partnerSandboxFetch bloqueia rotas admin e assina X-Admin-Identity no escopo sandbox', async () => {
+test('partnerFetch bloqueia rotas admin e assina X-Partner-Identity no escopo do parceiro', async () => {
   const crypto = require('crypto')
   const prevToken = process.env.SERVICE_TOKEN
   process.env.SERVICE_TOKEN = 'partner-test-secret'
@@ -693,18 +694,18 @@ test('partnerSandboxFetch bloqueia rotas admin e assina X-Admin-Identity no esco
       },
     )
     await assert.rejects(
-      () => pgw.partnerSandboxFetch('a@example.test', '/api/admin/b2b/programs'),
+      () => pgw.partnerFetch({ email: 'a@example.test', mfaVerified: true }, '/api/admin/b2b/programs'),
       (err) => err.status === 403,
     )
     assert.equal(called.length, 0)
 
-    await pgw.partnerSandboxFetch('a@example.test', '/api/internal/partner-sandbox/participants?limit=10')
+    await pgw.partnerFetch({ email: 'a@example.test', mfaVerified: true }, '/api/internal/partner-web/participants?limit=10')
     assert.equal(called.length, 1)
-    assert.match(called[0].url, /\/api\/internal\/partner-sandbox\/participants\?limit=10$/)
-    const [encoded, sig] = called[0].headers['X-Admin-Identity'].split('.')
+    assert.match(called[0].url, /\/api\/internal\/partner-web\/participants\?limit=10$/)
+    const [encoded, sig] = called[0].headers['X-Partner-Identity'].split('.')
     assert.equal(sig, crypto.createHmac('sha256', 'partner-test-secret').update(encoded).digest('hex'))
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString())
-    assert.equal(payload.path, '/api/internal/partner-sandbox/participants')
+    assert.equal(payload.path, '/api/internal/partner-web/participants')
     assert.equal(payload.email, 'a@example.test')
 
     const msgRoute = load('src/app/api/parceiro/participants/[patientId]/messages/route.ts', {
@@ -735,7 +736,7 @@ test('rotas de vídeo LiveKit, documentos E2EE e lembretes validam sessão e par
 
     const remRoute = load('src/app/api/parceiro/reminders/route.ts', { '@/lib/partner-gateway': pgw })
     assert.equal((await remRoute.GET(new Request('http://localhost'))).status, 200)
-    assert.match(called.at(-1), /\/api\/internal\/partner-sandbox\/reminders$/)
+    assert.match(called.at(-1), /\/api\/internal\/partner-web\/reminders$/)
 
     const docRoute = load('src/app/api/parceiro/documents/[docId]/download-url/route.ts', {
       '@/lib/partner-gateway': pgw,
@@ -754,7 +755,7 @@ test('rotas de vídeo LiveKit, documentos E2EE e lembretes validam sessão e par
       })).status,
       200,
     )
-    assert.match(called.at(-1), /\/api\/internal\/partner-sandbox\/calls\/call-123\/join$/)
+    assert.match(called.at(-1), /\/api\/internal\/partner-web\/calls\/call-123\/join$/)
   } finally {
     process.env.SERVICE_TOKEN = prevToken
   }
@@ -781,7 +782,7 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
       (await listRoute.GET(new Request('http://localhost/api/parceiro/appointments?status=CONFIRMED'))).status,
       200,
     )
-    assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments\?status=CONFIRMED$/)
+    assert.match(called.at(-1).url, /\/api\/internal\/partner-web\/appointments\?status=CONFIRMED$/)
 
     assert.equal(
       (
@@ -809,7 +810,7 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
     )
     assert.equal(createRes.status, 201)
     assert.equal(createRes.headers.get('cache-control'), 'no-store')
-    assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments$/)
+    assert.match(called.at(-1).url, /\/api\/internal\/partner-web\/appointments$/)
     assert.equal(called.at(-1).method, 'POST')
     assert.deepEqual(called.at(-1).body, createPayload)
 
@@ -834,7 +835,7 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
       ).status,
       200,
     )
-    assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments\/appt-123$/)
+    assert.match(called.at(-1).url, /\/api\/internal\/partner-web\/appointments\/appt-123$/)
     assert.deepEqual(called.at(-1).body, { status: 'COMPLETED' })
 
     const agendaSrc = fs.readFileSync(
@@ -860,4 +861,87 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
   } finally {
     process.env.SERVICE_TOKEN = prevToken
   }
+})
+
+const partnerAuth = () => load('src/lib/partnerAuth.ts')
+function tenantRequest(pathname = '/parceiro', token = '', host = 'clinic.bragasaude.online', method = 'GET') {
+  const url = 'https://' + host + pathname
+  const req = new Request(url, { method, headers: { host, origin: 'https://' + host, cookie: '__Host-braga_partner_session=' + token } })
+  req.nextUrl = new URL(url)
+  return req
+}
+const identity = mfaVerified => ({ userId: 'uid', email: 'owner@example.test', programId: 'pid', portalSlug: 'clinic', sessionVersion: 1, mfaVerified, exp: Math.floor(Date.now()/1000)+300 })
+test('cookie assinado rejeita adulteração, expiração e cross-tenant', async () => {
+  const auth = partnerAuth()
+  const token = await auth.signPartnerSession(identity(true))
+  assert.equal((await auth.readPartnerSession(tenantRequest('/parceiro', token))).mfaVerified, true)
+  for (const req of [tenantRequest('/parceiro', token+'x'), tenantRequest('/parceiro', token, 'other.bragasaude.online'), tenantRequest('/parceiro', await auth.signPartnerSession({ ...identity(true), exp: 1 }))]) assert.equal(await auth.readPartnerSession(req), null)
+})
+test('middleware isola hosts, sobrescreve slug e aplica hard gate a páginas e APIs', async () => {
+  const auth = partnerAuth()
+  const middleware = load('src/middleware.ts', { './lib/partnerAuth': auth, './lib/rate-limiter': { getClientIp: () => 'test', isBlocked: () => false, checkRateLimit: () => ({ allowed: true }) } }).middleware
+  const pending = await auth.signPartnerSession(identity(false))
+  const verified = await auth.signPartnerSession(identity(true))
+  for (const path of ['/dashboard', '/admin/users', '/api/admin/login']) assert.equal((await middleware(tenantRequest(path))).status, 404)
+  assert.equal((await middleware(tenantRequest('/parceiro', '', 'admin.bragasaude.online'))).status, 404)
+  assert.equal((await middleware(tenantRequest('/dashboard', '', 'admin.bragasaude.online'))).status, 200)
+  const denied = await middleware(tenantRequest('/api/parceiro/program', pending))
+  assert.equal(denied.status, 403); assert.equal((await denied.json()).detail, 'MFA_REQUIRED')
+  assert.match((await middleware(tenantRequest('/entrar', pending))).headers.get('location'), /ativar-2fa$/)
+  for (const path of ['/api/parceiro/mfa/confirm', '/api/parceiro/logout']) assert.equal((await middleware(tenantRequest(path, pending))).status, 200)
+  const req = tenantRequest('/api/parceiro/program', verified); req.headers.set('x-partner-slug', 'forged')
+  const allowed = await middleware(req)
+  assert.equal(allowed.status, 200); assert.equal(allowed.headers.get('x-middleware-request-x-partner-slug'), 'clinic')
+  assert.equal((await middleware(tenantRequest('/api/parceiro/program', verified, 'other.bragasaude.online'))).status, 401)
+})
+test('apenas confirmação válida promove cookie MFA; falhas e origem externa não promovem', async () => {
+  const auth = partnerAuth()
+  let upstreamOK = false
+  let calls = 0
+  const handler = load('src/app/api/parceiro/mfa/[action]/route.ts', {
+    '@/lib/partnerAuth': auth,
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  }, async () => { calls++; return Response.json(upstreamOK ? { ...identity(true), sessionVersion: 2 } : {}, { status: upstreamOK ? 200 : 401 }) }).POST
+  const pending = await auth.signPartnerSession(identity(false))
+  const req = (code, saved=true) => new Request('https://clinic.bragasaude.online/api/parceiro/mfa/confirm', { method: 'POST', headers: { host: 'clinic.bragasaude.online', origin: 'https://clinic.bragasaude.online', cookie: '__Host-braga_partner_session='+pending+'; __Host-braga_partner_challenge=fake' }, body: JSON.stringify({ code, saved }) })
+  const ctx = { params: Promise.resolve({ action: 'confirm' }) }
+  assert.equal((await handler(req('123456', false), ctx)).status, 422)
+  assert.equal((await handler(req('abcdef'), ctx)).status, 422)
+  assert.equal(calls, 0)
+  const failed = await handler(req('123456'), ctx); assert.equal(failed.status, 401); assert.equal(failed.headers.get('set-cookie'), null)
+  upstreamOK = true
+  const response = await handler(req('123456'), ctx)
+  assert.equal(response.status, 200)
+  const cookie = response.headers.get('set-cookie')
+  assert.match(cookie, /HttpOnly/); assert.match(cookie, /Secure/); assert.match(cookie, /SameSite=lax/i); assert.doesNotMatch(cookie, /Domain=/)
+  const token = cookie.match(/__Host-braga_partner_session=([^;]+)/)[1]
+  assert.equal((await auth.readPartnerSession(tenantRequest('/parceiro', token))).mfaVerified, true)
+  const external = req('123456'); external.headers.set('origin', 'https://other.bragasaude.online')
+  assert.equal((await handler(external, ctx)).status, 403)
+})
+
+test('login deriva tenant do host, guarda desafio em HttpOnly e não autentica antes do segundo fator', async () => {
+  const auth = partnerAuth()
+  const calls = []
+  const handler = load('src/app/api/parceiro/mfa/[action]/route.ts', {
+    '@/lib/partnerAuth': auth,
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  }, async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) })
+    return Response.json({ ...identity(false), status: 'MFA_SETUP_REQUIRED', challengeToken: 'test-challenge' })
+  }).POST
+  const response = await handler(new Request('https://clinic.bragasaude.online/api/parceiro/mfa/login-step1', {
+    method: 'POST', headers: { host: 'clinic.bragasaude.online', origin: 'https://clinic.bragasaude.online' },
+    body: JSON.stringify({ email: 'owner@example.test', password: 'fictional-password', portalSlug: 'other', mfaVerified: true }),
+  }), { params: Promise.resolve({ action: 'login-step1' }) })
+  assert.equal(response.status, 200)
+  assert.equal(calls[0].body.portalSlug, 'clinic'); assert.equal(calls[0].body.mfaVerified, undefined)
+  assert.equal((await response.json()).challengeToken, undefined)
+  const cookie = response.headers.get('set-cookie')
+  assert.match(cookie, /__Host-braga_partner_challenge=test-challenge/)
+  const token = cookie.match(/__Host-braga_partner_session=([^;]+)/)[1]
+  const session = await auth.readPartnerSession(tenantRequest('/parceiro', token))
+  assert.equal(session.mfaVerified, false)
+  const bridge = load('src/lib/partner-gateway.ts', { ...moderationMocks(), '@/lib/partnerAuth': auth })
+  await assert.rejects(() => bridge.requirePartnerSession(tenantRequest('/api/parceiro/program', token)), e => e.status === 403 && e.message === 'MFA_REQUIRED')
 })

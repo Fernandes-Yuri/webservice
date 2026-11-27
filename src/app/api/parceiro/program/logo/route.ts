@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import {
   partnerErrorResponse,
-  partnerSandboxFetchRaw,
-  requirePartnerSandboxSession,
+  partnerFetchRaw,
+  requirePartnerSession,
 } from '@/lib/partner-gateway'
 
 const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
@@ -13,10 +13,10 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 
 export async function GET(request: Request) {
   try {
-    const session = await requirePartnerSandboxSession(request)
-    const raw = await partnerSandboxFetchRaw(
-      session.email,
-      '/api/internal/partner-sandbox/program/logo',
+    const session = await requirePartnerSession(request)
+    const raw = await partnerFetchRaw(
+      session,
+      '/api/internal/partner-web/program/logo',
     )
 
     const contentType = raw.headers['content-type'] || ''

@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server'
 import {
   isValidResourceId,
   partnerErrorResponse,
-  partnerSandboxFetch,
-  requirePartnerSandboxSession,
+  partnerFetch,
+  requirePartnerSession,
 } from '@/lib/partner-gateway'
 
 export async function PATCH(
@@ -11,7 +11,7 @@ export async function PATCH(
   context: { params: Promise<{ appointmentId: string }> },
 ) {
   try {
-    const session = await requirePartnerSandboxSession(request)
+    const session = await requirePartnerSession(request)
     const { appointmentId } = await context.params
     if (!isValidResourceId(appointmentId)) {
       return NextResponse.json(
@@ -26,9 +26,9 @@ export async function PATCH(
         { status: 422, headers: { 'Cache-Control': 'no-store' } },
       )
     }
-    const data = await partnerSandboxFetch(
-      session.email,
-      `/api/internal/partner-sandbox/appointments/${appointmentId}`,
+    const data = await partnerFetch(
+      session,
+      `/api/internal/partner-web/appointments/${appointmentId}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     )
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })

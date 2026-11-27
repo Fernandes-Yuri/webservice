@@ -77,7 +77,7 @@ export default function PartnerRemindersPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Lembretes do Programa</h1>
           <p className="text-sm text-slate-500">
-            Envie avisos de acompanhamento para os participantes vinculados ao TEST-B2B1.
+            Envie avisos de acompanhamento para os participantes vinculados ao programa da clínica.
           </p>
         </div>
         <button

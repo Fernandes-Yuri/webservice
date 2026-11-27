@@ -1,16 +1,6 @@
-/**
- * Cliente HTTP isolado do Portal do Parceiro Web (Modo Sandbox TEST-B2B1).
- *
- * Delimitação de segurança:
- * - Fala EXCLUSIVAMENTE com `/api/internal/partner-sandbox/*` no gateway-api.
- * - Nunca chama endpoints `/api/admin/*`.
- * - A conta e o programa são travados no backend do gateway (`testeb2b@teste.com` / `TEST-B2B1`).
- * - Exige sessão administrativa válida (`admin` / `superadmin`) + `SERVICE_TOKEN`.
- */
-
 import crypto from 'crypto'
 import { NextResponse } from 'next/server'
-import { verifyAdminSessionToken } from '@/lib/adminAuth'
+import { readPartnerSession, samePartnerOrigin, type PartnerSession } from '@/lib/partnerAuth'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 
 const GATEWAY_BASE_URL =
@@ -18,7 +8,7 @@ const GATEWAY_BASE_URL =
 const INTERNAL_BYPASS_TOKEN = process.env.INTERNAL_BYPASS_TOKEN || ''
 const FETCH_TIMEOUT_MS = 10000
 
-const SANDBOX_PREFIX = '/api/internal/partner-sandbox/'
+const PARTNER_PREFIX = '/api/internal/partner-web/'
 
 export class PartnerGatewayError extends Error {
   constructor(
@@ -33,56 +23,34 @@ function getServiceToken(): string {
   return (process.env.SERVICE_TOKEN || '').trim()
 }
 
-function partnerIdentityHeaders(email: string, pathWithoutQuery: string): Record<string, string> {
-  const token = getServiceToken()
-  if (!token) {
-    throw new PartnerGatewayError(503, 'Serviço indisponível.')
-  }
-  const payload = Buffer.from(
-    JSON.stringify({
-      email,
-      path: pathWithoutQuery,
-      exp: Math.floor(Date.now() / 1000) + 45,
-    }),
-  ).toString('base64url')
-  const signature = crypto
-    .createHmac('sha256', token)
-    .update(payload)
-    .digest('hex')
-  return { 'X-Admin-Identity': `${payload}.${signature}` }
+function partnerIdentityHeaders(session: PartnerSession, path: string): Record<string, string> {
+  const payload = Buffer.from(JSON.stringify({ ...session, path, exp: Math.floor(Date.now()/1000) + 45 })).toString('base64url')
+  return { 'X-Partner-Identity': `${payload}.${crypto.createHmac('sha256', getServiceToken()).update(payload).digest('hex')}` }
 }
 
-export async function requirePartnerSandboxSession(request: Request): Promise<{ email: string; role: string }> {
-  if (!getServiceToken()) {
-    throw new PartnerGatewayError(503, 'Portal do Parceiro indisponível.')
-  }
-  const admin = await verifyAdminSessionToken(request.headers.get('authorization'))
-  if (!admin.valid || !admin.email) {
-    throw new PartnerGatewayError(401, 'Acesso não autorizado.')
-  }
-  if (!['admin', 'superadmin'].includes(admin.role || '')) {
-    throw new PartnerGatewayError(403, 'Permissão administrativa necessária.')
-  }
-  const ip = getClientIp(request)
-  if (!checkRateLimit(`partner_sandbox_${admin.email}_${ip}`, 120, 60000).allowed) {
-    throw new PartnerGatewayError(429, 'Muitas requisições. Aguarde 1 minuto.')
-  }
-  return { email: admin.email, role: admin.role || 'admin' }
+export async function requirePartnerSession(request: Request): Promise<PartnerSession> {
+  if (!getServiceToken()) throw new PartnerGatewayError(503, 'Portal indisponível.')
+  const session = await readPartnerSession(request)
+  if (!session) throw new PartnerGatewayError(401, 'UNAUTHORIZED')
+  if (!session.mfaVerified) throw new PartnerGatewayError(403, 'MFA_REQUIRED')
+  if (!['GET', 'HEAD'].includes(request.method) && !samePartnerOrigin(request)) throw new PartnerGatewayError(403, 'Origem inválida.')
+  if (!checkRateLimit(`partner:${session.userId}:${getClientIp(request)}`, 120, 60000).allowed) throw new PartnerGatewayError(429, 'Aguarde 1 minuto.')
+  return session
 }
 
-export interface PartnerSandboxRawResponse {
+export interface PartnerRawResponse {
   status: number
   headers: Record<string, string>
   body: Buffer
 }
 
-export async function partnerSandboxFetch<T = unknown>(
-  adminEmail: string,
+export async function partnerFetch<T = unknown>(
+  session: PartnerSession,
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  if (!path.startsWith(SANDBOX_PREFIX)) {
-    throw new PartnerGatewayError(403, 'Rota fora do escopo sandbox do parceiro.')
+  if (!path.startsWith(PARTNER_PREFIX)) {
+    throw new PartnerGatewayError(403, 'Rota fora do escopo do parceiro.')
   }
   const token = getServiceToken()
   if (!token) {
@@ -100,7 +68,7 @@ export async function partnerSandboxFetch<T = unknown>(
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         'X-Internal-Bypass': INTERNAL_BYPASS_TOKEN,
-        ...partnerIdentityHeaders(adminEmail, pathname),
+        ...partnerIdentityHeaders(session, pathname),
         ...(init?.headers || {}),
       },
       signal: controller.signal,
@@ -125,12 +93,12 @@ export async function partnerSandboxFetch<T = unknown>(
   }
 }
 
-export async function partnerSandboxFetchRaw(
-  adminEmail: string,
+export async function partnerFetchRaw(
+  session: PartnerSession,
   path: string,
-): Promise<PartnerSandboxRawResponse> {
-  if (!path.startsWith(SANDBOX_PREFIX)) {
-    throw new PartnerGatewayError(403, 'Rota fora do escopo sandbox do parceiro.')
+): Promise<PartnerRawResponse> {
+  if (!path.startsWith(PARTNER_PREFIX)) {
+    throw new PartnerGatewayError(403, 'Rota fora do escopo do parceiro.')
   }
   const token = getServiceToken()
   if (!token) {
@@ -147,7 +115,7 @@ export async function partnerSandboxFetchRaw(
       headers: {
         Authorization: `Bearer ${token}`,
         'X-Internal-Bypass': INTERNAL_BYPASS_TOKEN,
-        ...partnerIdentityHeaders(adminEmail, pathname),
+        ...partnerIdentityHeaders(session, pathname),
       },
       signal: controller.signal,
     })
