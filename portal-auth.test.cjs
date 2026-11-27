@@ -705,3 +705,67 @@ test('rotas de vídeo LiveKit, documentos E2EE e lembretes validam sessão e par
     process.env.SERVICE_TOKEN = prevToken
   }
 })
+
+test('rotas de agendamentos do parceiro validam appointmentId e frontend segue DTO camelCase', async () => {
+  const prevToken = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = 'partner-test-secret'
+  const called = []
+  try {
+    const pgw = load(
+      'src/lib/partner-gateway.ts',
+      moderationMocks(),
+      async (url, init) => {
+        called.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null })
+        return { ok: true, json: async () => ({ appointments: [] }) }
+      },
+    )
+
+    const listRoute = load('src/app/api/parceiro/appointments/route.ts', {
+      '@/lib/partner-gateway': pgw,
+    })
+    assert.equal(
+      (await listRoute.GET(new Request('http://localhost/api/parceiro/appointments?status=CONFIRMED'))).status,
+      200,
+    )
+    assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments\?status=CONFIRMED$/)
+
+    const patchRoute = load('src/app/api/parceiro/appointments/[appointmentId]/route.ts', {
+      '@/lib/partner-gateway': pgw,
+    })
+    assert.equal(
+      (
+        await patchRoute.PATCH(
+          new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ status: 'COMPLETED' }) }),
+          { params: Promise.resolve({ appointmentId: '../evil' }) },
+        )
+      ).status,
+      422,
+    )
+    assert.equal(
+      (
+        await patchRoute.PATCH(
+          new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ status: 'COMPLETED' }) }),
+          { params: Promise.resolve({ appointmentId: 'appt-123' }) },
+        )
+      ).status,
+      200,
+    )
+    assert.match(called.at(-1).url, /\/api\/internal\/partner-sandbox\/appointments\/appt-123$/)
+    assert.deepEqual(called.at(-1).body, { status: 'COMPLETED' })
+
+    const agendaSrc = fs.readFileSync(
+      path.join(__dirname, 'src/app/(parceiro)/parceiro/agenda/page.tsx'),
+      'utf8',
+    )
+    assert.match(agendaSrc, /\bappointmentId\b/)
+    assert.match(agendaSrc, /\bpatientName\b/)
+    assert.match(agendaSrc, /\brequestedSlotText\b/)
+    assert.match(agendaSrc, /\bscheduledAt\b/)
+    assert.match(agendaSrc, /\bpatientNote\b/)
+    assert.match(agendaSrc, /\bpartnerNote\b/)
+    assert.doesNotMatch(agendaSrc, /\bappt\.id\b/)
+    assert.doesNotMatch(agendaSrc, /\bpatientDisplayName\b/)
+  } finally {
+    process.env.SERVICE_TOKEN = prevToken
+  }
+})

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Users, Send, Bot, UserCheck, RefreshCw, AlertCircle } from 'lucide-react'
+import { Users, Send, Bot, UserCheck, RefreshCw, AlertCircle, Video } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
 
 interface ParticipantItem {
@@ -36,6 +36,7 @@ export default function PartnerParticipantsPage() {
   const [error, setError] = useState<string | null>(null)
   const [chatDisabled, setChatDisabled] = useState(false)
   const [directPartnerChatEnabled, setDirectPartnerChatEnabled] = useState(true)
+  const [videoCallsEnabled, setVideoCallsEnabled] = useState(true)
 
   const loadParticipants = useCallback(async () => {
     setLoading(true)
@@ -59,9 +60,17 @@ export default function PartnerParticipantsPage() {
         setDirectPartnerChatEnabled(
           enabled === undefined ? true : String(enabled) === 'true' || enabled === true,
         )
+        const videoEnabled =
+          prog?.program?.experienceConfig?.features?.videoCallsEnabled
+        setVideoCallsEnabled(
+          videoEnabled === undefined
+            ? true
+            : String(videoEnabled) === 'true' || videoEnabled === true,
+        )
       } catch {
         // Não consigo ler o programa: assume habilitado e deixa a API de mensagens decidir.
         setDirectPartnerChatEnabled(true)
+        setVideoCallsEnabled(true)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao listar participantes.')
@@ -161,13 +170,24 @@ export default function PartnerParticipantsPage() {
             Pacientes vinculados ao programa TEST-B2B1, resumo autorizado e handoff IA.
           </p>
         </div>
-        <button
-          onClick={() => void loadParticipants()}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw size={14} />
-          Atualizar
-        </button>
+        <div className="flex items-center gap-2">
+          {videoCallsEnabled && (
+            <Link
+              href="/parceiro/agenda?modality=REMOTE"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#00695C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#00554A] transition"
+            >
+              <Video size={14} />
+              Agendar / Vídeo
+            </Link>
+          )}
+          <button
+            onClick={() => void loadParticipants()}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw size={14} />
+            Atualizar
+          </button>
+        </div>
       </div>
 
       {error && (
