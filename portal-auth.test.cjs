@@ -339,6 +339,60 @@ test('observar um IP não cria ban; excesso mantém defesa local sem ação admi
   assert.equal(await lib.isIpBlocked('203.0.113.10'),true)
 })
 
+test('indisponibilidade ou timeout do gateway faz isIpBlocked falhar fechado', async () => {
+  let mode = 'offline'
+  const lib = load('src/lib/security.ts', {
+    '@/lib/gateway': {
+      checkBlockedIp: async () => {
+        if (mode === 'offline') throw new Error('gateway offline')
+        if (mode === 'timeout') {
+          const error = new Error('aborted')
+          error.name = 'AbortError'
+          throw error
+        }
+        return false
+      },
+      blockIp: async () => {},
+      unblockIp: async () => {},
+    },
+  })
+  const ip = '203.0.113.77'
+  assert.equal(await lib.isIpBlocked(ip), true)
+  mode = 'timeout'
+  assert.equal(await lib.isIpBlocked(ip), true)
+  // IPs não identificáveis nunca são baníveis, mesmo com o gateway fora.
+  assert.equal(await lib.isIpBlocked('unknown'), false)
+  assert.equal(await lib.isIpBlocked('127.0.0.1'), false)
+  // A falha não entra no cache: com o gateway de volta o IP é reavaliado.
+  mode = 'online'
+  assert.equal(await lib.isIpBlocked(ip), false)
+})
+
+test('login não consulta credenciais quando a checagem de IP falha', async () => {
+  let adminLoginCalled = false
+  const security = load('src/lib/security.ts', {
+    '@/lib/gateway': {
+      checkBlockedIp: async () => { throw new Error('gateway indisponível') },
+      blockIp: async () => {},
+      unblockIp: async () => {},
+    },
+  })
+  const route = load('src/app/api/auth/login-step1/route.ts', {
+    '@/lib/api-utils': { getErrorMessage: () => 'erro' },
+    '@/lib/adminAuth': { generateAdminSessionToken: () => 'token-ficticio' },
+    '@/lib/gateway': { adminLogin: async () => { adminLoginCalled = true; return null } },
+    '@/lib/rate-limiter': { getClientIp: () => '203.0.113.88', checkRateLimit: () => ({ allowed: true }) },
+    '@/lib/native-antibot': { verifyNativeChallenge: async () => true, challengeFailure: { success: false } },
+    '@/lib/security': security,
+  })
+  const response = await route.POST(new Request('http://localhost/api/auth/login-step1', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'a@example.test', password: 'senha-ficticia', antiBot: { id: 'a'.repeat(32), answer: 1 } }),
+  }))
+  assert.equal(response.status, 403)
+  assert.equal(adminLoginCalled, false)
+})
+
 test('headers de IP só são usados com prova do proxy configurado',() => {
   process.env.PORTAL_TRUSTED_IP_HEADER='cf-connecting-ip'
   process.env.PORTAL_PROXY_PROOF='prova-ficticia-de-proxy-exclusiva-000000000'

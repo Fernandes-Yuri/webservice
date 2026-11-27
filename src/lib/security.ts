@@ -18,7 +18,12 @@ export async function isIpBlocked(ip: string): Promise<boolean> {
     if (cache.size >= 5000) cache.clear()
     cache.set(ip, { blocked, until: Date.now() + CACHE_MS })
     return blocked
-  } catch { return false } // Limites locais continuam ativos durante falha do gateway.
+  } catch {
+    // Fail-closed: falha/timeout do gateway NÃO pode liberar um IP
+    // potencialmente banido. Não cacheamos a indisponibilidade — a próxima
+    // requisição volta a consultar o gateway assim que ele estiver online.
+    return true
+  }
 }
 export async function recordHit(ip: string, _path: string): Promise<{ banned: boolean }> {
   if (!ip || ip === 'unknown' || ip === '127.0.0.1' || ip === '::1') return { banned: false }
