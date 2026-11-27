@@ -192,13 +192,13 @@ export default function PartnerStudioPage() {
       await partnerApiFetch('/api/parceiro/program', {
         method: 'PUT',
         body: JSON.stringify({
-          company_name: program.companyName,
-          program_name: programName.trim() || program.programName,
+          companyName: program.companyName,
+          programName: programName.trim() || program.programName,
           cnpj: program.cnpj || null,
-          primary_color: primaryColor.trim(),
-          logo_url: logoUrl.trim() || null,
-          assistant_name: assistantName.trim() || null,
-          template_key: program.templateKey || 'CLINICA_GERAL',
+          primaryColor: primaryColor.trim(),
+          logoUrl: logoUrl.trim() || null,
+          assistantName: assistantName.trim() || null,
+          templateKey: program.templateKey || 'CLINICA_GERAL',
         }),
       })
 
