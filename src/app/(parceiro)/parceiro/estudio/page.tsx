@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { Save, Sparkles, Palette, MessageSquare, Calendar, CheckCircle2, AlertCircle } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
 
@@ -87,6 +88,7 @@ const DEFAULT_EXPERIENCE: ExperienceConfig = {
 }
 
 export default function PartnerStudioPage() {
+  const router = useRouter()
   const [program, setProgram] = useState<PartnerProgram | null>(null)
   const [primaryColor, setPrimaryColor] = useState('#00695C')
   const [logoUrl, setLogoUrl] = useState('')
@@ -196,6 +198,8 @@ export default function PartnerStudioPage() {
           templateKey: program.templateKey || 'CLINICA_GERAL',
         }),
       })
+
+      router.refresh()
 
       await partnerApiFetch('/api/parceiro/program/experience', {
         method: 'PUT',

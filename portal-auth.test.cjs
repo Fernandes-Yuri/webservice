@@ -945,3 +945,129 @@ test('login deriva tenant do host, guarda desafio em HttpOnly e não autentica a
   const bridge = load('src/lib/partner-gateway.ts', { ...moderationMocks(), '@/lib/partnerAuth': auth })
   await assert.rejects(() => bridge.requirePartnerSession(tenantRequest('/api/parceiro/program', token)), e => e.status === 403 && e.message === 'MFA_REQUIRED')
 })
+
+test('logo público usa o host, mantém headers de imagem e isola clínicas', async () => {
+  const auth = partnerAuth()
+  const middleware = load('src/middleware.ts', {
+    './lib/partnerAuth': auth,
+    './lib/rate-limiter': { getClientIp: () => 'test', isBlocked: () => false, checkRateLimit: () => ({ allowed: true }) },
+  }).middleware
+  const calls = []
+  const previousBase = process.env.GATEWAY_BASE_URL
+  process.env.GATEWAY_BASE_URL = 'https://gateway.example.test/'
+  try {
+    const publicPartner = load('src/lib/public-partner.ts', { '@/lib/partnerAuth': auth }, async url => {
+      calls.push(url)
+      if (url.endsWith('/missing/logo')) return new Response(null, { status: 404 })
+      if (url.endsWith('/invalid/logo')) return new Response('<html>erro</html>', { headers: { 'Content-Type': 'text/html' } })
+      const tenantByte = url.endsWith('/clinic/logo') ? 1 : 2
+      return new Response(Uint8Array.of(137, 80, 78, 71, tenantByte), {
+        headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=300' },
+      })
+    })
+    const logoRoute = load('src/app/api/public/parceiro/logo/route.ts', { '@/lib/public-partner': publicPartner })
+    const pathname = '/api/public/parceiro/logo'
+    for (const [slug, forged, token, expectedByte] of [
+      ['clinic', 'other', '', 1],
+      ['other', 'clinic', await auth.signPartnerSession(identity(true)), 2],
+    ]) {
+      const req = tenantRequest(pathname + '?slug=' + forged, token, slug + '.bragasaude.online')
+      req.headers.set('x-partner-slug', forged)
+      const result = await middleware(req)
+      assert.equal(result.status, 200)
+      req.headers.set('x-partner-slug', result.headers.get('x-middleware-request-x-partner-slug'))
+      const response = await logoRoute.GET(req)
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('content-type'), 'image/png')
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=300')
+      assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [137, 80, 78, 71, expectedByte])
+      assert.equal(calls.at(-1), `https://gateway.example.test/api/public/b2b/portal-tenant/${slug}/logo`)
+    }
+    const forged = tenantRequest(pathname)
+    forged.headers.set('x-partner-slug', 'other')
+    assert.equal((await logoRoute.GET(forged)).status, 404)
+    assert.equal((await middleware(tenantRequest(pathname, '', 'admin.bragasaude.online'))).status, 404)
+    assert.equal((await middleware(tenantRequest(pathname, '', 'example.test'))).status, 404)
+    assert.equal(calls.length, 2)
+
+    for (const [slug, status] of [['missing', 404], ['invalid', 502]]) {
+      const req = tenantRequest(pathname, '', slug + '.bragasaude.online')
+      req.headers.set('x-partner-slug', slug)
+      const response = await logoRoute.GET(req)
+      assert.equal(response.status, status)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      assert.equal(await response.text(), '')
+    }
+  } finally {
+    if (previousBase === undefined) delete process.env.GATEWAY_BASE_URL
+    else process.env.GATEWAY_BASE_URL = previousBase
+  }
+})
+
+test('login, ativação e navegação renderizam a marca real do programa', async () => {
+  const { createElement } = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const auth = partnerAuth()
+  const brand = { programName: 'Horizonte Cuida', primaryColor: '#2563EB', portalSlug: 'horizonte-cuida' }
+  const request = tenantRequest('/entrar', '', 'horizonte-cuida.bragasaude.online')
+  request.headers.set('x-partner-slug', brand.portalSlug)
+  const navigation = {
+    useRouter: () => ({}),
+    usePathname: () => '/parceiro',
+    useSearchParams: () => new URLSearchParams(),
+  }
+  const styles = { '@/lib/partner-brand': load('src/lib/partner-brand.ts') }
+  const components = {
+    ...styles,
+    'next/navigation': navigation,
+    '@/components/PartnerBrandMark': load('src/components/PartnerBrandMark.tsx', styles).default,
+  }
+  const publicPartner = load('src/lib/public-partner.ts', { '@/lib/partnerAuth': auth }, async url => {
+    assert.match(url, /\/api\/public\/b2b\/portal-tenant\/horizonte-cuida$/)
+    return Response.json({ ...brand, hasLogo: true })
+  })
+  const loginPage = load('src/components/PartnerLoginPage.tsx', {
+    'next/headers': { headers: async () => request.headers },
+    '@/lib/public-partner': publicPartner,
+    '@/components/PartnerLogin': load('src/components/PartnerLogin.tsx', components).default,
+  }).default
+  for (const [file, heading] of [
+    ['entrar', /Entrar no Portal do Parceiro/],
+    ['ativar-2fa', /Ative a autenticação em duas etapas/],
+  ]) {
+    const page = load(`src/app/${file}/page.tsx`, { '@/components/PartnerLoginPage': loginPage }).default
+    const html = renderToStaticMarkup(await loginPage(page().props))
+    assert.match(html, heading)
+    assert.match(html, /<h1[^>]*>Horizonte Cuida<\/h1>/)
+    assert.match(html, /<img src="\/api\/public\/parceiro\/logo"/)
+    assert.match(html, /<button[^>]*background-color:#2563EB;color:#FFFFFF/)
+  }
+
+  const nav = load('src/components/PartnerNav.tsx', components).default
+  const session = { ...identity(true), portalSlug: brand.portalSlug }
+  let currentProgram = { ...brand, logoUrl: 'stored-logo' }
+  const layout = load('src/app/(parceiro)/layout.tsx', {
+    'next/headers': { headers: async () => request.headers },
+    '@/lib/partnerAuth': { readPartnerSession: async () => session },
+    '@/lib/partner-gateway': { partnerFetch: async (actualSession, endpoint, options) => {
+      assert.equal(actualSession, session)
+      assert.equal(endpoint, '/api/internal/partner-web/program')
+      assert.equal(options.cache, 'no-store')
+      return { program: currentProgram }
+    } },
+    '@/components/PartnerNav': nav,
+  }).default
+  const first = await layout({ children: 'Conteúdo' })
+  const html = renderToStaticMarkup(first)
+  assert.match(html, /<h1[^>]*>Horizonte Cuida<\/h1>/)
+  assert.match(html, /horizonte-cuida\.bragasaude\.online/)
+  assert.match(html, /<img src="\/api\/parceiro\/program\/logo\?v=/)
+  assert.match(html, /aria-current="page" style="background-color:#2563EB;color:#FFFFFF"/)
+  currentProgram = { ...currentProgram, programName: 'Horizonte Saúde', primaryColor: '#FDE047', logoUrl: 'updated-logo' }
+  const refreshed = renderToStaticMarkup(await layout({ children: 'Conteúdo' }))
+  assert.match(refreshed, /Horizonte Saúde/)
+  assert.match(refreshed, /aria-current="page" style="background-color:#FDE047;color:#000000"/)
+  assert.notEqual(refreshed.match(/logo\?v=[^"]+/)[0], html.match(/logo\?v=[^"]+/)[0])
+  assert.match(renderToStaticMarkup(createElement(components['@/components/PartnerBrandMark'], brand)), />HC<\/span>/)
+})
