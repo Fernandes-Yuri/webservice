@@ -167,7 +167,7 @@ export default function PartnerParticipantsPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Participantes & Chat Direto</h1>
           <p className="text-sm text-slate-500">
-            Pacientes vinculados ao programa TEST-B2B1, resumo autorizado e handoff IA.
+            Pacientes vinculados ao programa da clínica, resumo autorizado e handoff IA.
           </p>
         </div>
         <div className="flex items-center gap-2">

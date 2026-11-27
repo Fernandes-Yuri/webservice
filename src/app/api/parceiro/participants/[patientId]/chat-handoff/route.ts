@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server'
 import {
   isValidResourceId,
   partnerErrorResponse,
-  partnerSandboxFetch,
-  requirePartnerSandboxSession,
+  partnerFetch,
+  requirePartnerSession,
 } from '@/lib/partner-gateway'
 
 export async function POST(
@@ -11,7 +11,7 @@ export async function POST(
   context: { params: Promise<{ patientId: string }> },
 ) {
   try {
-    const session = await requirePartnerSandboxSession(request)
+    const session = await requirePartnerSession(request)
     const { patientId } = await context.params
     if (!isValidResourceId(patientId)) {
       return NextResponse.json(
@@ -26,9 +26,9 @@ export async function POST(
         { status: 422, headers: { 'Cache-Control': 'no-store' } },
       )
     }
-    const data = await partnerSandboxFetch(
-      session.email,
-      `/api/internal/partner-sandbox/participants/${patientId}/chat-handoff`,
+    const data = await partnerFetch(
+      session,
+      `/api/internal/partner-web/participants/${patientId}/chat-handoff`,
       { method: 'POST', body: JSON.stringify(body) },
     )
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })

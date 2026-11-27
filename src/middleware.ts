@@ -1,4 +1,5 @@
 import { NextResponse, NextRequest } from 'next/server'
+import { partnerSlug, readPartnerSession } from './lib/partnerAuth'
 import { getClientIp, isBlocked, checkRateLimit } from './lib/rate-limiter'
 
 // AUD-WS(M): antes este arquivo duplicava getIp(), limited(), uma blocklist
@@ -16,7 +17,7 @@ import { getClientIp, isBlocked, checkRateLimit } from './lib/rate-limiter'
 // real: os tags continuam sem nonce). A política ficou estática no
 // next.config.ts, onde 'unsafe-eval' pôde ser removido com segurança.
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const ip = getClientIp(req)
   const path = req.nextUrl.pathname
 
@@ -46,12 +47,38 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  return NextResponse.next()
+  const headers = new Headers(req.headers)
+  headers.delete('x-partner-slug')
+  const host = (req.headers.get('host') || '').toLowerCase().replace(/:\d+$/, '')
+  const slug = partnerSlug(host)
+  const within = (prefix: string) => path === prefix || path.startsWith(prefix + '/')
+  const asset = path.startsWith('/_next/') || path === '/favicon.ico'
+  if (host === 'admin.bragasaude.online' && !asset && !['/sign-in', '/dashboard', '/admin', '/api/admin', '/api/auth', '/api/feedback'].some(within)) {
+    return new NextResponse('Not Found', { status: 404 })
+  }
+  if (slug) {
+    headers.set('x-partner-slug', slug)
+    if (['/dashboard', '/admin', '/api/admin'].some(within)) return new NextResponse('Not Found', { status: 404 })
+    const session = await readPartnerSession(req)
+    if (within('/api/parceiro')) {
+      const exception = within('/api/parceiro/mfa') || path === '/api/parceiro/logout'
+      if (!exception && !session?.mfaVerified) return NextResponse.json({ detail: session ? 'MFA_REQUIRED' : 'UNAUTHORIZED' }, { status: session ? 403 : 401 })
+    } else if (!asset) {
+      if (session && !session.mfaVerified && path !== '/ativar-2fa') return NextResponse.redirect(new URL('/ativar-2fa', req.url))
+      if (within('/parceiro') || path === '/' || path === '/ativar-2fa') {
+        if (!session) return NextResponse.redirect(new URL('/entrar', req.url))
+        if (session.mfaVerified && (path === '/' || path === '/ativar-2fa')) return NextResponse.redirect(new URL('/parceiro', req.url))
+      } else if (path !== '/entrar') return new NextResponse('Not Found', { status: 404 })
+    }
+  } else if (['/parceiro', '/api/parceiro', '/entrar', '/ativar-2fa'].some(within)) {
+    return new NextResponse('Not Found', { status: 404 })
+  }
+  return NextResponse.next({ request: { headers } })
 }
 
 export const config = {
   // AUD-WS06 (resíduo): /dashboard ficava de fora — a página só tinha o gate
   // client-side; um IP banido ou em flood de requisições não era barrado nem
   // limitado nas telas do painel. Agora o middleware cobre o painel inteiro.
-  matcher: ['/api/:path*', '/sign-in', '/recover-password', '/', '/dashboard/:path*', '/admin/:path*', '/parceiro/:path*'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 }

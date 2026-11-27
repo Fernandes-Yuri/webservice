@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server'
 import {
   isValidResourceId,
   partnerErrorResponse,
-  partnerSandboxFetch,
-  requirePartnerSandboxSession,
+  partnerFetch,
+  requirePartnerSession,
 } from '@/lib/partner-gateway'
 
 export async function GET(
@@ -11,7 +11,7 @@ export async function GET(
   context: { params: Promise<{ docId: string }> },
 ) {
   try {
-    const session = await requirePartnerSandboxSession(request)
+    const session = await requirePartnerSession(request)
     const { docId } = await context.params
     if (!isValidResourceId(docId)) {
       return NextResponse.json(
@@ -19,9 +19,9 @@ export async function GET(
         { status: 422, headers: { 'Cache-Control': 'no-store' } },
       )
     }
-    const data = await partnerSandboxFetch(
-      session.email,
-      `/api/internal/partner-sandbox/documents/${docId}/download-url`,
+    const data = await partnerFetch(
+      session,
+      `/api/internal/partner-web/documents/${docId}/download-url`,
       { method: 'GET' },
     )
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
