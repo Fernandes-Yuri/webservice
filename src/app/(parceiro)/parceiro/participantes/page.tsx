@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { Users, Send, Bot, UserCheck, RefreshCw, AlertCircle } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
 
@@ -33,6 +34,8 @@ export default function PartnerParticipantsPage() {
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [chatDisabled, setChatDisabled] = useState(false)
+  const [directPartnerChatEnabled, setDirectPartnerChatEnabled] = useState(true)
 
   const loadParticipants = useCallback(async () => {
     setLoading(true)
@@ -45,6 +48,20 @@ export default function PartnerParticipantsPage() {
       setParticipants(list)
       if (list.length > 0 && !selectedId) {
         setSelectedId(list[0].patientUserId)
+      }
+      // Descobre se o chat direto do programa está habilitado (experienceConfig.features).
+      try {
+        const prog = await partnerApiFetch<{
+          program?: { experienceConfig?: { features?: Record<string, unknown> } } | null
+        }>('/api/parceiro/program')
+        const enabled =
+          prog?.program?.experienceConfig?.features?.directPartnerChatEnabled
+        setDirectPartnerChatEnabled(
+          enabled === undefined ? true : String(enabled) === 'true' || enabled === true,
+        )
+      } catch {
+        // Não consigo ler o programa: assume habilitado e deixa a API de mensagens decidir.
+        setDirectPartnerChatEnabled(true)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao listar participantes.')
@@ -77,16 +94,31 @@ export default function PartnerParticipantsPage() {
         method: 'POST',
       }).catch(() => null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar conversa.')
+      const msg = err instanceof Error ? err.message : ''
+      const isDisabled =
+        !directPartnerChatEnabled ||
+        /409|desativ|desabil|não está disponível|indisponível|conflito/i.test(msg)
+      if (isDisabled) {
+        setChatDisabled(true)
+        setError(null)
+        setMessages([])
+        setSummary(null)
+      } else {
+        setError(msg || 'Erro ao carregar conversa.')
+        setChatDisabled(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    if (selectedId) {
-      void Promise.resolve().then(() => {
+    // setState fora do corpo síncrono do effect (evita cascata de renders)
+    void Promise.resolve().then(() => {
+      setChatDisabled(false)
+      setError(null)
+      if (selectedId) {
         void loadParticipantDetail(selectedId)
-      })
-    }
+      }
+    })
   }, [selectedId, loadParticipantDetail])
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -169,11 +201,22 @@ export default function PartnerParticipantsPage() {
                   }`}
                 >
                   <p className="text-sm font-semibold text-slate-900 truncate">
-                    {p.displayName || p.email || p.patientUserId}
+                    {p.displayName || 'Participante'}
                   </p>
-                  <p className="text-xs text-slate-500 truncate mt-0.5">
-                    {p.patientUserId}
-                  </p>
+                  {p.enrolledAt ? (
+                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                      Vinculado em{' '}
+                      {new Date(p.enrolledAt).toLocaleDateString('pt-BR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                      })}
+                    </p>
+                  ) : p.sharedCategories?.length ? (
+                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                      {p.sharedCategories.length} categoria(s) compartilhada(s)
+                    </p>
+                  ) : null}
                 </button>
               ))}
             </div>
@@ -183,8 +226,30 @@ export default function PartnerParticipantsPage() {
         {/* Chat e Resumo */}
         <div className="lg:col-span-2 space-y-4">
           {selectedId ? (
-            <>
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+            chatDisabled ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
+                <div className="flex items-start gap-3">
+                  <AlertCircle size={18} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      Chat direto desativado neste programa
+                    </p>
+                    <p className="text-slate-600 mt-1">
+                      O recurso de chat direto não está disponível para este
+                      programa. Configure-o no Estúdio White-Label.
+                    </p>
+                    <Link
+                      href="/parceiro/estudio"
+                      className="mt-3 inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50/80 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
+                    >
+                      Abrir Estúdio
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold text-slate-400 uppercase">
                     Modo da Conversa
@@ -288,7 +353,9 @@ export default function PartnerParticipantsPage() {
                 </form>
               </div>
             </>
-          ) : (
+          )
+          )
+          : (
             <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
               Selecione um participante para visualizar o resumo e conversar.
             </div>

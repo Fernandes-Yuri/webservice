@@ -593,6 +593,37 @@ test('rotas /api/parceiro/* falham fechadas sem sessão admin ou SERVICE_TOKEN',
   }
 })
 
+test('rota /api/parceiro/program/logo exige sessão admin e SERVICE_TOKEN', async () => {
+  const prevToken = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = 'partner-test-secret'
+  try {
+    for (const [session, expected] of [
+      [{ valid: false }, 401],
+      [{ valid: true, email: 'v@example.test', role: 'viewer' }, 403],
+    ]) {
+      const mocks = moderationMocks({
+        '@/lib/adminAuth': { verifyAdminSessionToken: async () => session },
+      })
+      const pgw = load('src/lib/partner-gateway.ts', mocks)
+      const route = load('src/app/api/parceiro/program/logo/route.ts', {
+        '@/lib/partner-gateway': pgw,
+      })
+      const res = await route.GET(new Request('http://localhost/api/parceiro/program/logo'))
+      assert.equal(res.status, expected)
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+    }
+
+    process.env.SERVICE_TOKEN = ''
+    const pgwNoSecret = load('src/lib/partner-gateway.ts', moderationMocks())
+    const routeNoSecret = load('src/app/api/parceiro/program/logo/route.ts', {
+      '@/lib/partner-gateway': pgwNoSecret,
+    })
+    assert.equal((await routeNoSecret.GET(new Request('http://localhost'))).status, 503)
+  } finally {
+    process.env.SERVICE_TOKEN = prevToken
+  }
+})
+
 test('partnerSandboxFetch bloqueia rotas admin e assina X-Admin-Identity no escopo sandbox', async () => {
   const crypto = require('crypto')
   const prevToken = process.env.SERVICE_TOKEN

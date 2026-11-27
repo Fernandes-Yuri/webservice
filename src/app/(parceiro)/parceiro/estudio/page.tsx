@@ -90,6 +90,7 @@ export default function PartnerStudioPage() {
   const [program, setProgram] = useState<PartnerProgram | null>(null)
   const [primaryColor, setPrimaryColor] = useState('#00695C')
   const [logoUrl, setLogoUrl] = useState('')
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null)
   const [assistantName, setAssistantName] = useState('')
   const [programName, setProgramName] = useState('')
   const [experience, setExperience] = useState<ExperienceConfig>(DEFAULT_EXPERIENCE)
@@ -145,6 +146,42 @@ export default function PartnerStudioPage() {
       active = false
     }
   }, [])
+
+  // Carrega a logo customizada através do proxy do parceiro (mesma origem,
+  // sessão administrativa) para evitar 401/ERR_BLOCKED_BY_ORB na URL direta
+  // do storage do gateway.
+  useEffect(() => {
+    let active = true
+    let objectUrl: string | null = null
+    if (logoUrl) {
+      const token = typeof window !== 'undefined'
+        ? sessionStorage.getItem('braga_admin_token')
+        : null
+      if (token) {
+        fetch('/api/parceiro/program/logo', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+          .then(async (res) => {
+            if (!active || !res.ok) return
+            const blob = await res.blob()
+            objectUrl = URL.createObjectURL(blob)
+            if (active) setLogoPreviewUrl(objectUrl)
+          })
+          .catch(() => {
+            // Falha silenciosa: mantém o fallback de iniciais da prévia.
+          })
+      }
+    } else {
+      // setState fora do corpo síncrono do effect (evita cascata de renders)
+      void Promise.resolve().then(() => {
+        if (active) setLogoPreviewUrl(null)
+      })
+    }
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [logoUrl])
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -310,6 +347,78 @@ export default function PartnerStudioPage() {
                 }
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
               />
+            </div>
+          </section>
+
+          {/* Recursos do Programa */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+            <div className="flex items-center gap-2 text-slate-900 font-bold">
+              <Palette size={18} className="text-teal-700" />
+              <h2>Recursos do Programa (experienceConfig.features)</h2>
+              <p className="text-xs text-slate-500 ml-2">
+                Habilite/desabilite módulos do programa TEST-B2B1. Salvos em
+                experienceConfig.features.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {[
+                {
+                  key: 'directPartnerChatEnabled',
+                  label: 'Chat direto com o parceiro',
+                  hint: 'Permite que pacientes conversem com a clínica.',
+                },
+                {
+                  key: 'videoCallsEnabled',
+                  label: 'Videochamadas',
+                  hint: 'Teleconsultas remotas pela agenda.',
+                },
+                {
+                  key: 'aiReceptionistEnabled',
+                  label: 'Recepção Virtual IA',
+                  hint: 'Atendimento automático por IA.',
+                },
+                {
+                  key: 'appointmentsEnabled',
+                  label: 'Agendamentos',
+                  hint: 'Solicitação e confirmação de horários.',
+                },
+                {
+                  key: 'partnerRemindersEnabled',
+                  label: 'Lembretes ao parceiro',
+                  hint: 'Notificações de rotina para pacientes.',
+                },
+                {
+                  key: 'preConsultationPdfEnabled',
+                  label: 'Pré-consulta em PDF',
+                  hint: 'Disponibiliza ficha prévia de consulta.',
+                },
+              ].map(({ key, label, hint }) => (
+                <div
+                  key={key}
+                  className="rounded-xl border border-slate-200 bg-white p-3 flex items-center gap-3"
+                >
+                  <input
+                    type="checkbox"
+                    checked={!!experience.features[key as keyof ExperienceConfig['features']]}
+                    onChange={(e) =>
+                      setExperience({
+                        ...experience,
+                        features: {
+                          ...experience.features,
+                          [key]: e.target.checked,
+                        },
+                      })
+                    }
+                    className="rounded w-5 h-5 text-[#00695C] bg-slate-100 border-slate-200 focus:ring-[#00695C]"
+                  />
+                  <div>
+                    <label className="text-xs font-semibold text-slate-900 leading-none">
+                      {label}
+                    </label>
+                    <p className="text-[10px] text-slate-500 leading-none">{hint}</p>
+                  </div>
+                </div>
+              ))}
             </div>
           </section>
 
@@ -501,10 +610,10 @@ export default function PartnerStudioPage() {
               }}
             >
               <div className="flex items-center gap-3">
-                {logoUrl ? (
+                {logoPreviewUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={logoUrl}
+                    src={logoPreviewUrl}
                     alt="Logo do programa"
                     className="h-10 w-10 rounded-xl bg-white/90 object-contain p-1"
                   />
