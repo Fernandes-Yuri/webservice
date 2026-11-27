@@ -31,7 +31,8 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
         else setStep('challenge')
       } else {
         await send(step === 'activate' ? 'confirm' : 'login-step2', { code: form.get('code'), saved })
-        router.replace('/parceiro')
+        // Navegação completa garante que o navegador carregue CSP e Permissions-Policy de /parceiro (LiveKit + câmera/microfone).
+        window.location.replace('/parceiro')
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao autenticar.') }
     finally { setBusy(false) }
