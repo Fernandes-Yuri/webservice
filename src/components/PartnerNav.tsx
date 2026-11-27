@@ -78,16 +78,20 @@ export default function PartnerNav({ onClose, programName, primaryColor, logoSrc
   portalSlug: string
 }) {
   const router = useRouter()
+  const brandColors = partnerBrandColors(primaryColor)
   return (
-    <aside className="flex min-h-screen w-64 flex-col border-r border-slate-200 bg-white text-slate-900">
+    <aside
+      className="flex min-h-screen w-64 flex-col border-r border-slate-200 bg-white text-slate-900"
+      style={{ borderTop: `4px solid ${brandColors.backgroundColor}` }}
+    >
       <div className="border-b border-slate-100 px-5 py-5">
-        <div className="flex items-center gap-3">
-          <PartnerBrandMark programName={programName} primaryColor={primaryColor} logoSrc={logoSrc} />
+        <div className="flex items-center gap-3.5">
+          <PartnerBrandMark programName={programName} primaryColor={primaryColor} logoSrc={logoSrc} size="md" />
           <div className="min-w-0">
-            <h1 className="text-sm font-bold leading-tight text-slate-950">
+            <h1 className="text-base font-bold leading-snug text-slate-950">
               {programName}
             </h1>
-            <p className="text-[11px] leading-tight text-emerald-700 font-medium">
+            <p className="text-[11px] font-medium leading-tight text-emerald-700">
               Acesso protegido por 2FA
             </p>
           </div>

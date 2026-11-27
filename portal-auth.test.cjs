@@ -1040,6 +1040,8 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
     const html = renderToStaticMarkup(await loginPage(page().props))
     assert.match(html, heading)
     assert.match(html, /<h1[^>]*>Horizonte Cuida<\/h1>/)
+    assert.match(html, /Portal do Parceiro · Acesso protegido por 2FA/)
+    assert.match(html, /h-24 w-24 rounded-2xl/)
     assert.match(html, /<img src="\/api\/public\/parceiro\/logo"/)
     assert.match(html, /<button[^>]*background-color:#2563EB;color:#FFFFFF/)
   }
@@ -1061,6 +1063,7 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
   const first = await layout({ children: 'Conteúdo' })
   const html = renderToStaticMarkup(first)
   assert.match(html, /<h1[^>]*>Horizonte Cuida<\/h1>/)
+  assert.match(html, /h-14 w-14 rounded-xl/)
   assert.match(html, /horizonte-cuida\.bragasaude\.online/)
   assert.match(html, /<img src="\/api\/parceiro\/program\/logo\?v=/)
   assert.match(html, /aria-current="page" style="background-color:#2563EB;color:#FFFFFF"/)
