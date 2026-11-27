@@ -70,6 +70,12 @@ export async function requirePartnerSandboxSession(request: Request): Promise<{ 
   return { email: admin.email, role: admin.role || 'admin' }
 }
 
+export interface PartnerSandboxRawResponse {
+  status: number
+  headers: Record<string, string>
+  body: Buffer
+}
+
 export async function partnerSandboxFetch<T = unknown>(
   adminEmail: string,
   path: string,
@@ -109,6 +115,66 @@ export async function partnerSandboxFetch<T = unknown>(
       throw new PartnerGatewayError(res.status, detail)
     }
     return data as T
+  } catch (err) {
+    if (err instanceof PartnerGatewayError) {
+      throw err
+    }
+    throw new PartnerGatewayError(502, 'Falha de comunicação com o gateway.')
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+export async function partnerSandboxFetchRaw(
+  adminEmail: string,
+  path: string,
+): Promise<PartnerSandboxRawResponse> {
+  if (!path.startsWith(SANDBOX_PREFIX)) {
+    throw new PartnerGatewayError(403, 'Rota fora do escopo sandbox do parceiro.')
+  }
+  const token = getServiceToken()
+  if (!token) {
+    throw new PartnerGatewayError(503, 'Portal do Parceiro indisponível.')
+  }
+
+  const [pathname] = path.split('?')
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+
+  try {
+    const res = await fetch(`${GATEWAY_BASE_URL}${path}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-Internal-Bypass': INTERNAL_BYPASS_TOKEN,
+        ...partnerIdentityHeaders(adminEmail, pathname),
+      },
+      signal: controller.signal,
+    })
+
+    if (!res.ok) {
+      let detail = `Falha no gateway (${res.status}).`
+      try {
+        const data = await res.json().catch(() => null)
+        if (data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string') {
+          detail = data.detail
+        }
+      } catch {
+        // ignora corpo não-JSON em erros
+      }
+      throw new PartnerGatewayError(res.status, detail)
+    }
+
+    const arrayBuffer = await res.arrayBuffer()
+    const headers: Record<string, string> = {}
+    res.headers.forEach((value, key) => {
+      headers[key] = value
+    })
+    return {
+      status: res.status,
+      headers,
+      body: Buffer.from(arrayBuffer),
+    }
   } catch (err) {
     if (err instanceof PartnerGatewayError) {
       throw err
