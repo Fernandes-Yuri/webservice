@@ -15,6 +15,28 @@ interface VideoCallSession {
   maxDurationSeconds: number
 }
 
+interface ActiveCallResponse {
+  call?: {
+    callId?: string
+    appointmentId?: string | null
+    patientUserId?: string
+  } | null
+}
+
+type VideoCallResponse = VideoCallSession | { call?: VideoCallSession | null }
+
+function extractVideoSession(
+  payload: VideoCallResponse | null | undefined,
+): VideoCallSession | null {
+  if (!payload || typeof payload !== 'object') return null
+  const candidate =
+    'call' in payload && payload.call ? payload.call : (payload as VideoCallSession)
+  if (!candidate?.callId || !candidate?.livekitUrl || !candidate?.token) {
+    return null
+  }
+  return candidate
+}
+
 export default function PartnerVideoRoomPage({
   params,
 }: {
@@ -53,15 +75,39 @@ export default function PartnerVideoRoomPage({
     setStarting(true)
     setError(null)
     try {
-      const res = await partnerApiFetch<{ call: VideoCallSession }>('/api/parceiro/calls', {
-        method: 'POST',
-        body: JSON.stringify({
-          patientUserId: patientId,
-          appointmentId,
-          requestFamily: false,
-        }),
-      })
-      const session = res.call
+      let res: VideoCallResponse | null = null
+      try {
+        res = await partnerApiFetch<VideoCallResponse>('/api/parceiro/calls', {
+          method: 'POST',
+          body: JSON.stringify({
+            patientUserId: patientId,
+            appointmentId,
+            requestFamily: false,
+          }),
+        })
+      } catch (startErr) {
+        // Se já houver chamada ativa para este programa/agendamento, tenta reconectar via /calls/active + /join.
+        const active = await partnerApiFetch<ActiveCallResponse>('/api/parceiro/calls/active').catch(
+          () => null,
+        )
+        const activeCallId = active?.call?.callId
+        const matchesContext =
+          activeCallId &&
+          (!active?.call?.appointmentId || active.call.appointmentId === appointmentId) &&
+          (!active?.call?.patientUserId || active.call.patientUserId === patientId)
+        if (!matchesContext) {
+          throw startErr
+        }
+        res = await partnerApiFetch<VideoCallResponse>(`/api/parceiro/calls/${activeCallId}/join`, {
+          method: 'POST',
+          body: JSON.stringify({ acceptConsent: true }),
+        })
+      }
+
+      const session = extractVideoSession(res)
+      if (!session) {
+        throw new Error('Sessão de vídeo inválida retornada pelo servidor.')
+      }
       setCall(session)
 
       const room = new Room()
