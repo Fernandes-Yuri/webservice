@@ -1,9 +1,14 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Save, Sparkles, Palette, MessageSquare, Calendar, CheckCircle2, AlertCircle } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
+import { usePartnerBrand } from '@/components/PartnerBrandProvider'
+import PartnerStoragePanel from '@/components/PartnerStoragePanel'
+
+/** Cor neutra usada enquanto a clínica não escolheu uma cor válida. */
+const NEUTRAL_PRIMARY = '#475569'
 
 interface ExperienceConfig {
   schemaVersion?: number
@@ -89,8 +94,9 @@ const DEFAULT_EXPERIENCE: ExperienceConfig = {
 
 export default function PartnerStudioPage() {
   const router = useRouter()
+  const brand = usePartnerBrand()
   const [program, setProgram] = useState<PartnerProgram | null>(null)
-  const [primaryColor, setPrimaryColor] = useState('#00695C')
+  const [primaryColor, setPrimaryColor] = useState(NEUTRAL_PRIMARY)
   const [logoUrl, setLogoUrl] = useState('')
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null)
   const [assistantName, setAssistantName] = useState('')
@@ -100,13 +106,52 @@ export default function PartnerStudioPage() {
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
+  // Preview em tempo real: cada alteração de identidade já reflete na
+  // sidebar, nos botões e no título da aba — sem esperar o salvamento.
+  // `savedRef` evita que o reset de desmontagem apague uma marca recém-salva.
+  const brandRef = useRef(brand)
+  const savedRef = useRef(false)
+  useEffect(() => {
+    brandRef.current = brand
+  })
+  useEffect(() => {
+    return () => {
+      // Saiu do Estúdio sem salvar: volta para a marca persistida no servidor.
+      if (!savedRef.current) brandRef.current?.resetBrand()
+    }
+  }, [])
+
+  const applyProgramName = (value: string) => {
+    savedRef.current = false
+    setProgramName(value)
+    brand?.setBrand({ programName: value })
+  }
+
+  const applyPrimaryColor = (value: string) => {
+    const next = value.toUpperCase()
+    savedRef.current = false
+    setPrimaryColor(next)
+    // Só propaga hex completo: valores parciais digitados não podem piscar
+    // a paleta neutra no portal inteiro.
+    if (/^#[0-9A-F]{6}$/.test(next)) brand?.setBrand({ primaryColor: next })
+  }
+
+  const applyLogoUrl = (value: string) => {
+    savedRef.current = false
+    setLogoUrl(value)
+    const trimmed = value.trim()
+    // A logo salva já é servida por um blob de mesma origem; a URL digitada é
+    // apenas prévia e cai nas iniciais caso ainda não esteja publicada.
+    brand?.setBrand({ logoSrc: trimmed ? logoPreviewUrl || trimmed : '' })
+  }
+
   useEffect(() => {
     let active = true
     partnerApiFetch<{ program: PartnerProgram | null }>('/api/parceiro/program')
       .then((res) => {
         if (!active || !res.program) return
         setProgram(res.program)
-        setPrimaryColor(res.program.primaryColor || '#00695C')
+        setPrimaryColor(res.program.primaryColor || '#475569')
         setLogoUrl(res.program.logoUrl || '')
         setAssistantName(res.program.assistantName || '')
         setProgramName(res.program.programName || '')
@@ -199,8 +244,6 @@ export default function PartnerStudioPage() {
         }),
       })
 
-      router.refresh()
-
       await partnerApiFetch('/api/parceiro/program/experience', {
         method: 'PUT',
         body: JSON.stringify({
@@ -209,6 +252,20 @@ export default function PartnerStudioPage() {
           experienceConfig: experience,
         }),
       })
+
+      // Marca salva: fixa o preview no estado persistido e revalida o layout
+      // do servidor (a cor/nome salvos voltam como `initial` do provider).
+      const persistedName = programName.trim() || program.programName
+      const persistedColor = /^#[0-9A-F]{6}$/.test(primaryColor.trim())
+        ? primaryColor.trim()
+        : NEUTRAL_PRIMARY
+      savedRef.current = true
+      brand?.setBrand({
+        programName: persistedName,
+        primaryColor: persistedColor,
+        logoSrc: logoPreviewUrl || logoUrl.trim() || '',
+      })
+      router.refresh()
 
       setFeedback({ type: 'ok', text: 'Identidade e experiência white-label salvas com sucesso.' })
     } catch (err) {
@@ -256,7 +313,7 @@ export default function PartnerStudioPage() {
           {/* Identidade Visual */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
             <div className="flex items-center gap-2 text-slate-900 font-bold">
-              <Palette size={18} className="text-teal-700" />
+              <Palette size={18} className="text-[var(--partner-primary)]" />
               <h2>Identidade Visual & Assistente</h2>
             </div>
 
@@ -268,8 +325,8 @@ export default function PartnerStudioPage() {
                 <input
                   type="text"
                   value={programName}
-                  onChange={(e) => setProgramName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  onChange={(e) => applyProgramName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 />
               </div>
 
@@ -280,15 +337,15 @@ export default function PartnerStudioPage() {
                 <div className="flex items-center gap-2">
                   <input
                     type="color"
-                    value={/^#[0-9A-Fa-f]{6}$/.test(primaryColor) ? primaryColor : '#00695C'}
-                    onChange={(e) => setPrimaryColor(e.target.value.toUpperCase())}
+                    value={/^#[0-9A-Fa-f]{6}$/.test(primaryColor) ? primaryColor : NEUTRAL_PRIMARY}
+                    onChange={(e) => applyPrimaryColor(e.target.value)}
                     className="h-10 w-12 rounded-lg border border-slate-200 cursor-pointer"
                   />
                   <input
                     type="text"
                     value={primaryColor}
-                    onChange={(e) => setPrimaryColor(e.target.value.toUpperCase())}
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none"
+                    onChange={(e) => applyPrimaryColor(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -302,7 +359,7 @@ export default function PartnerStudioPage() {
                   value={assistantName}
                   onChange={(e) => setAssistantName(e.target.value)}
                   placeholder="Ex.: Assistente Horizonte"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 />
               </div>
 
@@ -313,9 +370,9 @@ export default function PartnerStudioPage() {
                 <input
                   type="url"
                   value={logoUrl}
-                  onChange={(e) => setLogoUrl(e.target.value)}
+                  onChange={(e) => applyLogoUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 />
               </div>
             </div>
@@ -330,7 +387,7 @@ export default function PartnerStudioPage() {
                 onChange={(e) =>
                   setExperience({ ...experience, welcomeHeadline: e.target.value })
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
               />
             </div>
 
@@ -344,7 +401,7 @@ export default function PartnerStudioPage() {
                 onChange={(e) =>
                   setExperience({ ...experience, welcomeMessage: e.target.value })
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
               />
             </div>
           </section>
@@ -352,7 +409,7 @@ export default function PartnerStudioPage() {
           {/* Recursos do Programa */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
             <div className="flex items-center gap-2 text-slate-900 font-bold">
-              <Palette size={18} className="text-teal-700" />
+              <Palette size={18} className="text-[var(--partner-primary)]" />
               <h2>Recursos do Programa (experienceConfig.features)</h2>
               <p className="text-xs text-slate-500 ml-2">
                 Habilite/desabilite módulos do programa da clínica. Salvos em
@@ -408,7 +465,7 @@ export default function PartnerStudioPage() {
                         },
                       })
                     }
-                    className="rounded w-5 h-5 text-[#00695C] bg-slate-100 border-slate-200 focus:ring-[#00695C]"
+                    className="rounded w-5 h-5 accent-[var(--partner-primary)] bg-slate-100 border-slate-200 focus:ring-[var(--partner-primary-ring)]"
                   />
                   <div>
                     <label className="text-xs font-semibold text-slate-900 leading-none">
@@ -424,7 +481,7 @@ export default function PartnerStudioPage() {
           {/* Recepção Virtual IA */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
             <div className="flex items-center gap-2 text-slate-900 font-bold">
-              <Sparkles size={18} className="text-teal-700" />
+              <Sparkles size={18} className="text-[var(--partner-primary)]" />
               <h2>Recepção Virtual IA (aiReceptionistPolicy)</h2>
             </div>
 
@@ -445,7 +502,7 @@ export default function PartnerStudioPage() {
                       },
                     })
                   }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 />
               </div>
 
@@ -464,7 +521,7 @@ export default function PartnerStudioPage() {
                       },
                     })
                   }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 >
                   <option value="ALWAYS_FIRST">Sempre primeiro (ALWAYS_FIRST)</option>
                   <option value="OFF_HOURS_ONLY">Apenas fora do horário (OFF_HOURS_ONLY)</option>
@@ -489,7 +546,7 @@ export default function PartnerStudioPage() {
                     },
                   })
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
               />
             </div>
 
@@ -509,7 +566,7 @@ export default function PartnerStudioPage() {
                     },
                   })
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
               />
             </div>
           </section>
@@ -517,7 +574,7 @@ export default function PartnerStudioPage() {
           {/* Políticas de Chat & Agenda */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
             <div className="flex items-center gap-2 text-slate-900 font-bold">
-              <MessageSquare size={18} className="text-teal-700" />
+              <MessageSquare size={18} className="text-[var(--partner-primary)]" />
               <h2>Atendimento & Agenda</h2>
             </div>
 
@@ -538,7 +595,7 @@ export default function PartnerStudioPage() {
                       },
                     })
                   }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 />
               </div>
 
@@ -558,7 +615,7 @@ export default function PartnerStudioPage() {
                       },
                     })
                   }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                 />
               </div>
             </div>
@@ -579,7 +636,7 @@ export default function PartnerStudioPage() {
                     },
                   })
                 }
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
               />
             </div>
           </section>
@@ -587,7 +644,7 @@ export default function PartnerStudioPage() {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#00695C] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#00554A] disabled:opacity-60 transition"
+            className="inline-flex items-center gap-2 rounded-xl bg-[var(--partner-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--partner-primary-fg)] shadow-sm hover:bg-[var(--partner-primary-hover)] disabled:opacity-60 transition"
           >
             <Save size={16} />
             {saving ? 'Salvando...' : 'Salvar Estúdio White-Label'}
@@ -601,12 +658,8 @@ export default function PartnerStudioPage() {
           </p>
           <div className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50">
             <div
-              className="p-5 text-white"
-              style={{
-                backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(primaryColor)
-                  ? primaryColor
-                  : '#00695C',
-              }}
+              className="p-5 text-[var(--partner-primary-fg)]"
+              style={{ backgroundColor: 'var(--partner-primary)' }}
             >
               <div className="flex items-center gap-3">
                 {logoPreviewUrl ? (
@@ -622,14 +675,14 @@ export default function PartnerStudioPage() {
                   </div>
                 )}
                 <div className="min-w-0">
-                  <p className="text-xs text-white/80 truncate">{program?.companyName}</p>
+                  <p className="text-xs text-[var(--partner-primary-fg)] opacity-80 truncate">{program?.companyName}</p>
                   <p className="font-bold text-sm truncate">{programName}</p>
                 </div>
               </div>
               <h3 className="mt-4 text-base font-bold leading-snug">
                 {experience.welcomeHeadline}
               </h3>
-              <p className="mt-1 text-xs text-white/90 leading-relaxed">
+              <p className="mt-1 text-xs text-[var(--partner-primary-fg)] opacity-90 leading-relaxed">
                 {experience.welcomeMessage}
               </p>
             </div>
@@ -644,13 +697,16 @@ export default function PartnerStudioPage() {
                 </p>
               </div>
               <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-center gap-2 text-slate-600">
-                <Calendar size={14} className="text-teal-700 flex-shrink-0" />
+                <Calendar size={14} className="text-[var(--partner-primary)] flex-shrink-0" />
                 <span>{experience.appointmentsPolicy.availabilitiesSummary}</span>
               </div>
             </div>
           </div>
         </aside>
       </div>
+
+      {/* Armazenamento próprio por clínica (BYOS): Google Drive + cofre ZK. */}
+      <PartnerStoragePanel />
     </div>
   )
 }
