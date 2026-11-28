@@ -1018,10 +1018,14 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
     useSearchParams: () => new URLSearchParams(),
   }
   const styles = { '@/lib/partner-brand': load('src/lib/partner-brand.ts') }
+  // Módulo completo (Nav importa `{ usePartnerBrand }`) e default (layout).
+  const providerModule = load('src/components/PartnerBrandProvider.tsx', styles)
+  const provider = providerModule.default
   const components = {
     ...styles,
     'next/navigation': navigation,
     '@/components/PartnerBrandMark': load('src/components/PartnerBrandMark.tsx', styles).default,
+    '@/components/PartnerBrandProvider': providerModule,
   }
   const publicPartner = load('src/lib/public-partner.ts', { '@/lib/partnerAuth': auth }, async url => {
     assert.match(url, /\/api\/public\/b2b\/portal-tenant\/horizonte-cuida$/)
@@ -1036,20 +1040,27 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
     ['entrar', /Entrar no Portal do Parceiro/],
     ['ativar-2fa', /Ative a autenticação em duas etapas/],
   ]) {
-    const page = load(`src/app/${file}/page.tsx`, { '@/components/PartnerLoginPage': loginPage }).default
-    const html = renderToStaticMarkup(await loginPage(page().props))
+    const pageModule = load(`src/app/${file}/page.tsx`, {
+      '@/components/PartnerLoginPage': loginPage,
+      'next/headers': { headers: async () => request.headers },
+      '@/lib/public-partner': publicPartner,
+    })
+    const html = renderToStaticMarkup(await loginPage(pageModule.default().props))
     assert.match(html, heading)
     assert.match(html, /<h1[^>]*>Horizonte Cuida<\/h1>/)
     assert.match(html, /Portal do Parceiro · Acesso protegido por 2FA/)
     assert.match(html, /h-24 w-24 rounded-2xl/)
     assert.match(html, /<img src="\/api\/public\/parceiro\/logo"/)
     assert.match(html, /<button[^>]*background-color:#2563EB;color:#FFFFFF/)
+    // Aba do navegador exibe a clínica, nunca o nome genérico da plataforma.
+    const metadata = await pageModule.generateMetadata()
+    assert.equal(metadata.title, 'Horizonte Cuida — Portal do Parceiro')
   }
 
   const nav = load('src/components/PartnerNav.tsx', components).default
   const session = { ...identity(true), portalSlug: brand.portalSlug }
   let currentProgram = { ...brand, logoUrl: 'stored-logo' }
-  const layout = load('src/app/(parceiro)/layout.tsx', {
+  const layoutModule = load('src/app/(parceiro)/layout.tsx', {
     'next/headers': { headers: async () => request.headers },
     '@/lib/partnerAuth': { readPartnerSession: async () => session },
     '@/lib/partner-gateway': { partnerFetch: async (actualSession, endpoint, options) => {
@@ -1059,19 +1070,320 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
       return { program: currentProgram }
     } },
     '@/components/PartnerNav': nav,
+    '@/components/PartnerBrandProvider': provider,
     '@/components/PartnerVideoCallProvider': ({ children }) => children,
-  }).default
+  })
+  const layout = layoutModule.default
   const first = await layout({ children: 'Conteúdo' })
   const html = renderToStaticMarkup(first)
   assert.match(html, /<h1[^>]*>Horizonte Cuida<\/h1>/)
   assert.match(html, /h-14 w-14 rounded-xl/)
   assert.match(html, /horizonte-cuida\.bragasaude\.online/)
   assert.match(html, /<img src="\/api\/parceiro\/program\/logo\?v=/)
-  assert.match(html, /aria-current="page" style="background-color:#2563EB;color:#FFFFFF"/)
+  assert.match(html, /aria-current="page"/)
+  // Item ativo da sidebar usa a marca da clínica via CSS vars (reativo).
+  assert.match(html, /bg-\[var\(--partner-primary\)\]/)
+  assert.match(html, /text-\[var\(--partner-primary-fg\)\]/)
+  // Identidade white-label: tokens injetados pelo provider no container raiz.
+  assert.match(html, /data-partner-brand/)
+  assert.match(html, /--partner-primary:#2563EB/)
+  assert.match(html, /--partner-primary-fg:#FFFFFF/)
+  assert.match(html, /--partner-primary-hover:color-mix\(in srgb, var\(--partner-primary\)/)
+  // Título da aba derivado do nome real da clínica (metadata do layout).
+  assert.equal((await layoutModule.generateMetadata()).title, 'Horizonte Cuida — Portal do Parceiro')
   currentProgram = { ...currentProgram, programName: 'Horizonte Saúde', primaryColor: '#FDE047', logoUrl: 'updated-logo' }
   const refreshed = renderToStaticMarkup(await layout({ children: 'Conteúdo' }))
   assert.match(refreshed, /Horizonte Saúde/)
-  assert.match(refreshed, /aria-current="page" style="background-color:#FDE047;color:#000000"/)
+  assert.match(refreshed, /--partner-primary:#FDE047/)
+  assert.match(refreshed, /--partner-primary-fg:#000000/)
+  assert.equal((await layoutModule.generateMetadata()).title, 'Horizonte Saúde — Portal do Parceiro')
   assert.notEqual(refreshed.match(/logo\?v=[^"]+/)[0], html.match(/logo\?v=[^"]+/)[0])
   assert.match(renderToStaticMarkup(createElement(components['@/components/PartnerBrandMark'], brand)), />HC<\/span>/)
+})
+
+// ============================================================================
+// Correção CORS do download E2EE: proxy same-origin do ciphertext.
+// O navegador nunca fala com a URL pré-assinada do R2; o servidor busca os
+// bytes e devolve apenas o ciphertext (Zero-Knowledge preservado).
+// ============================================================================
+
+const CIPHERTEXT_DOC_ID = 'doc_123abc'
+const CIPHERTEXT_PRESIGNED_URL =
+  'https://conta-ficticia.r2.cloudflarestorage.com/braga-relay/doc_123.enc?X-Amz-Signature=segredo-ficticio'
+const CIPHERTEXT_BYTES = Buffer.from([0, 1, 2, 3, 250, 251, 252, 253])
+
+function ciphertextGatewayBase() {
+  return process.env.GATEWAY_BASE_URL || 'https://api.bragasaude.online'
+}
+
+function ciphertextSession(mfaVerified = true) {
+  return {
+    userId: 'uid_parceiro',
+    email: 'a@example.test',
+    programId: 'pid',
+    portalSlug: 'clinica',
+    sessionVersion: 1,
+    mfaVerified,
+  }
+}
+
+function ciphertextMocks(session) {
+  return {
+    '@/lib/partnerAuth': { readPartnerSession: async () => session, samePartnerOrigin: () => true },
+    '@/lib/rate-limiter': { getClientIp: () => '203.0.113.9', checkRateLimit: () => ({ allowed: true }) },
+  }
+}
+
+function loadCiphertextRoute({ session = ciphertextSession(), fetchMock = ciphertextNoNetwork() } = {}) {
+  const pgw = load('src/lib/partner-gateway.ts', ciphertextMocks(session), fetchMock)
+  const route = load(
+    'src/app/api/parceiro/documents/[docId]/ciphertext/route.ts',
+    { '@/lib/partner-gateway': pgw },
+    fetchMock,
+  )
+  return { pgw, route }
+}
+
+function callCiphertextRoute(route, docId) {
+  return route.GET(
+    new Request(`http://localhost/api/parceiro/documents/${encodeURIComponent(docId)}/ciphertext`),
+    { params: Promise.resolve({ docId }) },
+  )
+}
+
+function ciphertextNoNetwork() {
+  return async (url) => {
+    throw new Error(`rede inesperada: ${url}`)
+  }
+}
+
+/** Responde só o download-url do gateway; qualquer acesso ao storage explode. */
+function ciphertextGatewayStub(handler) {
+  return async (url, init = {}) => {
+    const target = String(url)
+    if (target.startsWith(`${ciphertextGatewayBase()}/api/internal/partner-web/`)) {
+      return handler(target, init)
+    }
+    throw new Error(`storage não deveria ser chamado em caso inválido: ${target}`)
+  }
+}
+
+/** Mock de fetch do caminho feliz: gateway + storage, contabilizando chamadas. */
+function ciphertextHappyFetch(calls, downloadUrl = CIPHERTEXT_PRESIGNED_URL) {
+  return async (url, init = {}) => {
+    const target = String(url)
+    calls.push({ url: target, init })
+    if (target.startsWith(`${ciphertextGatewayBase()}/api/internal/partner-web/`)) {
+      return Response.json({
+        docId: CIPHERTEXT_DOC_ID,
+        downloadUrl,
+        senderPublicKey: 'chave-publica-ficticia',
+        wrappedDekJson: '{"iv":"ficticio"}',
+        ciphertextSizeBytes: CIPHERTEXT_BYTES.length,
+      })
+    }
+    return new Response(CIPHERTEXT_BYTES, {
+      status: 200,
+      headers: {
+        'content-type': 'application/pdf',
+        'content-length': String(CIPHERTEXT_BYTES.length),
+      },
+    })
+  }
+}
+
+test('ciphertext falha fechado sem sessão, sem MFA e sem token', async () => {
+  let calls = 0
+  const fetchMock = async (url) => {
+    calls++
+    throw new Error(`rede inesperada: ${url}`)
+  }
+
+  const semSessao = loadCiphertextRoute({ session: null, fetchMock })
+  assert.equal((await callCiphertextRoute(semSessao.route, CIPHERTEXT_DOC_ID)).status, 401)
+
+  const semMfa = loadCiphertextRoute({ session: ciphertextSession(false), fetchMock })
+  assert.equal((await callCiphertextRoute(semMfa.route, CIPHERTEXT_DOC_ID)).status, 403)
+
+  const token = process.env.SERVICE_TOKEN
+  process.env.SERVICE_TOKEN = ''
+  try {
+    const semToken = loadCiphertextRoute({ session: null, fetchMock })
+    assert.equal((await callCiphertextRoute(semToken.route, CIPHERTEXT_DOC_ID)).status, 503)
+  } finally {
+    process.env.SERVICE_TOKEN = token
+  }
+
+  assert.equal(calls, 0)
+})
+
+test('docId inválido responde 422 sem consultar gateway nem storage', async () => {
+  let calls = 0
+  const { route } = loadCiphertextRoute({
+    fetchMock: async (url) => {
+      calls++
+      throw new Error(`rede inesperada: ${url}`)
+    },
+  })
+
+  for (const docId of ['../x', '', 'a'.repeat(129)]) {
+    const response = await callCiphertextRoute(route, docId)
+    assert.equal(response.status, 422)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+  }
+  assert.equal(calls, 0)
+})
+
+test('caminho feliz: gateway, busca server-side e bytes idênticos sem vazar URL', async () => {
+  const calls = []
+  const fetchMock = async (url, init = {}) => {
+    const target = String(url)
+    if (target.startsWith(`${ciphertextGatewayBase()}/api/internal/partner-web/`)) {
+      assert.equal(
+        target,
+        `${ciphertextGatewayBase()}/api/internal/partner-web/documents/${CIPHERTEXT_DOC_ID}/download-url`,
+      )
+      assert.equal(init.method, 'GET')
+      assert.equal(init.headers.Authorization, `Bearer ${process.env.SERVICE_TOKEN}`)
+      assert.match(init.headers['X-Partner-Identity'], /^[A-Za-z0-9_-]+\.[0-9a-f]{64}$/)
+    }
+    return ciphertextHappyFetch(calls)(url, init)
+  }
+
+  const { route } = loadCiphertextRoute({ fetchMock })
+  const response = await callCiphertextRoute(route, CIPHERTEXT_DOC_ID)
+
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(response.headers.get('content-length'), String(CIPHERTEXT_BYTES.length))
+  assert.equal(
+    response.headers.get('content-disposition'),
+    `attachment; filename="${CIPHERTEXT_DOC_ID}.enc"`,
+  )
+
+  const body = Buffer.from(await response.arrayBuffer())
+  assert.deepEqual(body, CIPHERTEXT_BYTES)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].init.redirect, undefined)
+  assert.equal(calls[1].url, CIPHERTEXT_PRESIGNED_URL)
+  assert.equal(calls[1].init.cache, 'no-store')
+  assert.equal(calls[1].init.redirect, 'error')
+  assert.ok(calls[1].init.signal instanceof AbortSignal)
+
+  const headersDump = [...response.headers.entries()]
+    .map(([key, value]) => `${key}: ${value}`)
+    .join('\n')
+  const bodyText = body.toString('latin1')
+  for (const leaked of [CIPHERTEXT_PRESIGNED_URL, 'X-Amz-Signature', 'cloudflarestorage.com']) {
+    assert.equal(headersDump.includes(leaked), false, `header vazou ${leaked}`)
+    assert.equal(bodyText.includes(leaked), false, `corpo vazou ${leaked}`)
+  }
+})
+
+test('guarda SSRF rejeita http, loopback, host privado, porta e host público não listado', async () => {
+  const cases = [
+    'http://conta-ficticia.r2.cloudflarestorage.com/doc.enc',
+    'http://127.0.0.1/doc.enc',
+    'https://localhost/doc.enc',
+    'https://127.0.0.1/doc.enc',
+    'https://169.254.169.254/doc.enc',
+    'https://[::1]/doc.enc',
+    'https://[fc00::1]/doc.enc',
+    'https://[fe80::1]/doc.enc',
+    'https://evil.example.com/doc.enc',
+    'https://conta-ficticia.r2.cloudflarestorage.com:8443/doc.enc',
+    'https://usuario:senha@conta-ficticia.r2.cloudflarestorage.com/doc.enc',
+  ]
+
+  for (const downloadUrl of cases) {
+    const { route } = loadCiphertextRoute({
+      fetchMock: ciphertextGatewayStub(() => Response.json({ downloadUrl })),
+    })
+    const response = await callCiphertextRoute(route, CIPHERTEXT_DOC_ID)
+    assert.equal(response.status, 502, `deveria rejeitar ${downloadUrl}`)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await response.json(), {
+      detail: 'Falha ao obter ciphertext do Blind Relay.',
+    })
+  }
+})
+
+test('allowlist operacional aceita host customizado listado via env', async () => {
+  const customUrl = 'https://s3.clinica.example.test/relay/doc.enc?exp=1&sig=abc'
+  const fetchMock = ciphertextHappyFetch([], customUrl)
+  const previous = process.env.PARTNER_CIPHERTEXT_ALLOWED_HOSTS
+  process.env.PARTNER_CIPHERTEXT_ALLOWED_HOSTS = ' S3.Clinica.Example.Test , outro.exemplo.test '
+  try {
+    const { route } = loadCiphertextRoute({ fetchMock })
+    const response = await callCiphertextRoute(route, CIPHERTEXT_DOC_ID)
+    assert.equal(response.status, 200)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), CIPHERTEXT_BYTES)
+  } finally {
+    if (previous === undefined) delete process.env.PARTNER_CIPHERTEXT_ALLOWED_HOSTS
+    else process.env.PARTNER_CIPHERTEXT_ALLOWED_HOSTS = previous
+  }
+})
+
+test('falha do storage (não-2xx e exceção) vira 502 sem detalhes internos', async () => {
+  const notOk = loadCiphertextRoute({
+    fetchMock: async (url) => {
+      const target = String(url)
+      if (target.startsWith(`${ciphertextGatewayBase()}/api/internal/partner-web/`)) {
+        return Response.json({ downloadUrl: CIPHERTEXT_PRESIGNED_URL })
+      }
+      return new Response('forbidden', { status: 403 })
+    },
+  })
+  const notOkResponse = await callCiphertextRoute(notOk.route, CIPHERTEXT_DOC_ID)
+  assert.equal(notOkResponse.status, 502)
+  assert.deepEqual(await notOkResponse.json(), {
+    detail: 'Falha ao obter ciphertext do Blind Relay.',
+  })
+
+  const offline = loadCiphertextRoute({
+    fetchMock: async (url) => {
+      const target = String(url)
+      if (target.startsWith(`${ciphertextGatewayBase()}/api/internal/partner-web/`)) {
+        return Response.json({ downloadUrl: CIPHERTEXT_PRESIGNED_URL })
+      }
+      throw new Error('timeout fictício do storage')
+    },
+  })
+  const offlineResponse = await callCiphertextRoute(offline.route, CIPHERTEXT_DOC_ID)
+  assert.equal(offlineResponse.status, 502)
+  assert.deepEqual(await offlineResponse.json(), {
+    detail: 'Falha ao obter ciphertext do Blind Relay.',
+  })
+})
+
+test('404 do gateway é preservado e não vira 502', async () => {
+  const { route } = loadCiphertextRoute({
+    fetchMock: ciphertextGatewayStub(() =>
+      Response.json({ detail: 'Documento não encontrado.' }, { status: 404 }),
+    ),
+  })
+  const response = await callCiphertextRoute(route, CIPHERTEXT_DOC_ID)
+  assert.equal(response.status, 404)
+  assert.deepEqual(await response.json(), { detail: 'Documento não encontrado.' })
+})
+
+test('content-length acima do limite responde 413', async () => {
+  const { route } = loadCiphertextRoute({
+    fetchMock: async (url) => {
+      const target = String(url)
+      if (target.startsWith(`${ciphertextGatewayBase()}/api/internal/partner-web/`)) {
+        return Response.json({ downloadUrl: CIPHERTEXT_PRESIGNED_URL })
+      }
+      return new Response(CIPHERTEXT_BYTES, {
+        status: 200,
+        headers: { 'content-length': String(24 * 1024 * 1024 + 1) },
+      })
+    },
+  })
+  const response = await callCiphertextRoute(route, CIPHERTEXT_DOC_ID)
+  assert.equal(response.status, 413)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await response.json(), { detail: 'Documento excede o limite de 24 MiB.' })
 })

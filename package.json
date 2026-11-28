@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test portal-auth.test.cjs"
+    "test": "node --test portal-auth.test.cjs partner-vault.test.cjs partner-brand-ui.test.cjs partner-storage.test.cjs"
   },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",
