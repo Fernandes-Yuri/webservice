@@ -335,6 +335,7 @@ test('teleconsulta exibe somente indicadores autorizados com atualização autom
   assert.match(overlaySource, /detailCategory=\$\{category\}/)
   assert.match(overlaySource, /Dados autorizados pelo paciente/)
   assert.match(overlaySource, /backdrop-blur-md/)
+  assert.match(overlaySource, /\[7, 14, 30\]/)
   assert.doesNotMatch(overlaySource, /JSON\.stringify/)
 })
 

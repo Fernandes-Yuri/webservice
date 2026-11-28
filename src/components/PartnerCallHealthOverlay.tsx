@@ -273,7 +273,7 @@ export default function PartnerCallHealthOverlay({
       {!collapsed && (
         <div className="mt-3">
           <div className="mb-2 flex gap-1">
-            {[7, 30].map((period) => (
+            {[7, 14, 30].map((period) => (
               <button
                 key={period}
                 type="button"
