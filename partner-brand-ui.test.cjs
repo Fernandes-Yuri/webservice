@@ -318,6 +318,26 @@ test('resumo autorizado renderiza KPIs legíveis sem expor JSON bruto', () => {
   }
 })
 
+test('teleconsulta exibe somente indicadores autorizados com atualização automática', () => {
+  const pageSource = fs.readFileSync(
+    path.join(ROOT, 'src/app/(parceiro)/parceiro/video/[appointmentId]/page.tsx'),
+    'utf8',
+  )
+  const overlaySource = fs.readFileSync(
+    path.join(ROOT, 'src/components/PartnerCallHealthOverlay.tsx'),
+    'utf8',
+  )
+
+  assert.match(pageSource, /PartnerCallHealthOverlay/)
+  assert.match(pageSource, /patientId=\{activePatientId \|\| patientId\}/)
+  assert.match(overlaySource, /REFRESH_INTERVAL_MS = 15000/)
+  assert.match(overlaySource, /availableDetails/)
+  assert.match(overlaySource, /detailCategory=\$\{category\}/)
+  assert.match(overlaySource, /Dados autorizados pelo paciente/)
+  assert.match(overlaySource, /backdrop-blur-md/)
+  assert.doesNotMatch(overlaySource, /JSON\.stringify/)
+})
+
 // ─────────────── metadados tenant-branded das páginas públicas ───────────────
 
 const PUBLIC_PAGE_FILES = ['src/app/entrar/page.tsx', 'src/app/ativar-2fa/page.tsx']

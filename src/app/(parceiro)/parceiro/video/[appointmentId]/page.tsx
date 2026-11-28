@@ -20,6 +20,7 @@ import {
   usePartnerVideoCall,
   type VideoCallSession,
 } from '@/components/PartnerVideoCallProvider'
+import PartnerCallHealthOverlay from '@/components/PartnerCallHealthOverlay'
 
 interface ActiveCallResponse {
   call?: {
@@ -58,6 +59,7 @@ export default function PartnerVideoRoomPage({
     camEnabled,
     localVideoTrack,
     remoteVideoTrack,
+    activePatientId,
     connectToSession,
     toggleMic,
     toggleCam,
@@ -247,6 +249,11 @@ export default function PartnerVideoRoomPage({
               <span className="absolute bottom-3 left-3 rounded-lg bg-black/60 px-2.5 py-1 text-xs text-white">
                 Paciente
               </span>
+              <PartnerCallHealthOverlay
+                key={activePatientId || patientId}
+                patientId={activePatientId || patientId}
+                active={connected}
+              />
             </div>
 
             <div
