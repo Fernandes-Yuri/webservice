@@ -200,7 +200,7 @@ export default function PartnerVideoRoomPage({
               type="checkbox"
               checked={cfmAccepted}
               onChange={(e) => setCfmAccepted(e.target.checked)}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-[#00695C]"
+              className="mt-1 h-4 w-4 rounded border-slate-300 accent-[var(--partner-primary)]"
             />
             <span>
               Confirmo que o atendimento segue as diretrizes da Resolução CFM nº 2.314/2022 e que
@@ -211,7 +211,7 @@ export default function PartnerVideoRoomPage({
           <button
             disabled={!cfmAccepted || starting}
             onClick={() => void startAndJoinCall()}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#00695C] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-[var(--partner-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--partner-primary-fg)] hover:bg-[var(--partner-primary-hover)] disabled:opacity-50"
           >
             <Video size={16} />
             {starting ? 'Conectando à sala LiveKit...' : 'Entrar na Sala de Vídeo'}

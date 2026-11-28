@@ -174,7 +174,7 @@ export default function PartnerParticipantsPage() {
           {videoCallsEnabled && (
             <Link
               href="/parceiro/agenda?modality=REMOTE"
-              className="inline-flex items-center gap-2 rounded-xl bg-[#00695C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#00554A] transition"
+              className="inline-flex items-center gap-2 rounded-xl bg-[var(--partner-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--partner-primary-fg)] hover:bg-[var(--partner-primary-hover)] transition"
             >
               <Video size={14} />
               Agendar / Vídeo
@@ -216,7 +216,7 @@ export default function PartnerParticipantsPage() {
                   onClick={() => setSelectedId(p.patientUserId)}
                   className={`w-full text-left px-4 py-3.5 transition ${
                     selectedId === p.patientUserId
-                      ? 'bg-teal-50 border-l-4 border-[#00695C]'
+                      ? 'bg-[var(--partner-primary-soft)] border-l-4 border-[var(--partner-primary)]'
                       : 'hover:bg-slate-50'
                   }`}
                 >
@@ -285,7 +285,7 @@ export default function PartnerParticipantsPage() {
                     onClick={() => void handleHandoff('HUMAN_ACTIVE')}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                       threadMode === 'HUMAN_ACTIVE'
-                        ? 'bg-[#00695C] text-white'
+                        ? 'bg-[var(--partner-primary)] text-[var(--partner-primary-fg)]'
                         : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
@@ -339,7 +339,7 @@ export default function PartnerParticipantsPage() {
                           <div
                             className={`rounded-2xl px-3.5 py-2 text-sm ${
                               isPartner
-                                ? 'bg-[#00695C] text-white'
+                                ? 'bg-[var(--partner-primary)] text-[var(--partner-primary-fg)]'
                                 : 'bg-slate-100 text-slate-800'
                             }`}
                           >
@@ -360,12 +360,12 @@ export default function PartnerParticipantsPage() {
                     value={messageInput}
                     onChange={(e) => setMessageInput(e.target.value)}
                     placeholder="Escreva uma resposta direta..."
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={sending || !messageInput.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--partner-primary)] px-4 py-2 text-sm font-semibold text-[var(--partner-primary-fg)] hover:bg-[var(--partner-primary-hover)] disabled:opacity-50"
                   >
                     <Send size={15} />
                     Enviar

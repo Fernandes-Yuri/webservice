@@ -96,10 +96,7 @@ export default function PartnerOverviewPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800 mb-2">
-            <span
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: program.primaryColor || '#00695C' }}
-            />
+            <span className="h-2.5 w-2.5 rounded-full bg-[var(--partner-primary)]" />
             {program.approvalStatus}
           </div>
           <h1 className="text-2xl font-bold text-slate-900">{program.programName}</h1>
@@ -130,7 +127,7 @@ export default function PartnerOverviewPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
             <span>Participantes Ativos</span>
-            <Users size={16} className="text-teal-700" />
+            <Users size={16} className="text-[var(--partner-primary)]" />
           </div>
           <p className="mt-2 text-2xl font-bold text-slate-900">
             {program.activeParticipants} <span className="text-sm font-normal text-slate-400">/ {program.seatLimit}</span>
@@ -140,7 +137,7 @@ export default function PartnerOverviewPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
             <span>Template Ativo</span>
-            <Building2 size={16} className="text-teal-700" />
+            <Building2 size={16} className="text-[var(--partner-primary)]" />
           </div>
           <p className="mt-2 text-lg font-bold text-slate-900">
             {program.templateKey || 'CLINICA_GERAL'}
@@ -150,7 +147,7 @@ export default function PartnerOverviewPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
             <span>Assistente Virtual</span>
-            <Bot size={16} className="text-teal-700" />
+            <Bot size={16} className="text-[var(--partner-primary)]" />
           </div>
           <p className="mt-2 text-lg font-bold text-slate-900 truncate">
             {program.assistantName || 'Braga IA'}
@@ -163,15 +160,12 @@ export default function PartnerOverviewPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
             <span>Cor Primária</span>
-            <Palette size={16} className="text-teal-700" />
+            <Palette size={16} className="text-[var(--partner-primary)]" />
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <span
-              className="h-6 w-6 rounded-lg border border-slate-200"
-              style={{ backgroundColor: program.primaryColor || '#00695C' }}
-            />
+            <span className="h-6 w-6 rounded-lg border border-slate-200 bg-[var(--partner-primary)]" />
             <span className="font-mono text-sm font-bold text-slate-900">
-              {program.primaryColor || '#00695C'}
+              {program.primaryColor || '#475569'}
             </span>
           </div>
         </div>
@@ -181,10 +175,10 @@ export default function PartnerOverviewPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Link
           href="/parceiro/estudio"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 hover:border-teal-600/50 hover:shadow-sm transition"
+          className="group rounded-2xl border border-slate-200 bg-white p-5 hover:border-[var(--partner-primary)] hover:shadow-sm transition"
         >
-          <Palette size={22} className="text-teal-700 mb-3" />
-          <h2 className="font-bold text-slate-900 group-hover:text-teal-800">
+          <Palette size={22} className="text-[var(--partner-primary)] mb-3" />
+          <h2 className="font-bold text-slate-900 group-hover:text-[var(--partner-primary)]">
             Estúdio White-Label
           </h2>
           <p className="mt-1 text-xs text-slate-500">
@@ -194,10 +188,10 @@ export default function PartnerOverviewPage() {
 
         <Link
           href="/parceiro/participantes"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 hover:border-teal-600/50 hover:shadow-sm transition"
+          className="group rounded-2xl border border-slate-200 bg-white p-5 hover:border-[var(--partner-primary)] hover:shadow-sm transition"
         >
-          <Users size={22} className="text-teal-700 mb-3" />
-          <h2 className="font-bold text-slate-900 group-hover:text-teal-800">
+          <Users size={22} className="text-[var(--partner-primary)] mb-3" />
+          <h2 className="font-bold text-slate-900 group-hover:text-[var(--partner-primary)]">
             Participantes & Chat Direto
           </h2>
           <p className="mt-1 text-xs text-slate-500">
@@ -207,10 +201,10 @@ export default function PartnerOverviewPage() {
 
         <Link
           href="/parceiro/agenda"
-          className="group rounded-2xl border border-slate-200 bg-white p-5 hover:border-teal-600/50 hover:shadow-sm transition"
+          className="group rounded-2xl border border-slate-200 bg-white p-5 hover:border-[var(--partner-primary)] hover:shadow-sm transition"
         >
-          <Calendar size={22} className="text-teal-700 mb-3" />
-          <h2 className="font-bold text-slate-900 group-hover:text-teal-800">
+          <Calendar size={22} className="text-[var(--partner-primary)] mb-3" />
+          <h2 className="font-bold text-slate-900 group-hover:text-[var(--partner-primary)]">
             Agenda & Teleconsultas
           </h2>
           <p className="mt-1 text-xs text-slate-500">

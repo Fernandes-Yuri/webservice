@@ -121,7 +121,7 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
             <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800">
               <input
                 type="checkbox"
-                className="h-4 w-4 rounded border-slate-300"
+                className="h-4 w-4 rounded border-slate-300 accent-[var(--brand-color)]"
                 checked={saved}
                 onChange={e => setSaved(e.target.checked)}
               />
@@ -136,7 +136,7 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
               <label className="block space-y-1.5 text-sm font-semibold text-slate-700">
                 <span>E-mail</span>
                 <input
-                  className="block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-[var(--brand-color)] focus:ring-2 focus:ring-[var(--brand-color)]/25"
+                  className="block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-[var(--brand-color)] focus:ring-2 focus:ring-[var(--brand-color)]"
                   name="email"
                   type="email"
                   autoComplete="username"
@@ -147,7 +147,7 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
               <label className="block space-y-1.5 text-sm font-semibold text-slate-700">
                 <span>Senha</span>
                 <input
-                  className="block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-[var(--brand-color)] focus:ring-2 focus:ring-[var(--brand-color)]/25"
+                  className="block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-[var(--brand-color)] focus:ring-2 focus:ring-[var(--brand-color)]"
                   name="password"
                   type="password"
                   autoComplete="current-password"
@@ -163,7 +163,7 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
                   {step === 'activate' ? 'Primeiro código de 6 dígitos' : 'Código do autenticador ou de recuperação'}
                 </span>
                 <input
-                  className="block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 shadow-xs outline-none transition focus:border-[var(--brand-color)] focus:ring-2 focus:ring-[var(--brand-color)]/25"
+                  className="block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 shadow-xs outline-none transition focus:border-[var(--brand-color)] focus:ring-2 focus:ring-[var(--brand-color)]"
                   name="code"
                   autoComplete="one-time-code"
                   required

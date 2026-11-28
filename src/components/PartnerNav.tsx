@@ -2,7 +2,7 @@
 
 import { Suspense } from 'react'
 import PartnerBrandMark from '@/components/PartnerBrandMark'
-import { partnerBrandColors } from '@/lib/partner-brand'
+import { usePartnerBrand } from '@/components/PartnerBrandProvider'
 import Link from 'next/link'
 import { usePathname, useSearchParams, useRouter } from 'next/navigation'
 import {
@@ -27,7 +27,7 @@ const NAV_ITEMS: Array<{ href: string; label: string; icon: LucideIcon }> = [
   { href: '/parceiro/documentos', label: 'Documentos E2EE', icon: FileLock2 },
 ]
 
-function PartnerNavLinks({ onClose, primaryColor }: { onClose?: () => void; primaryColor?: string | null }) {
+function PartnerNavLinks({ onClose }: { onClose?: () => void }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const modality = searchParams.get('modality')
@@ -56,9 +56,12 @@ function PartnerNavLinks({ onClose, primaryColor }: { onClose?: () => void; prim
             href={href}
             onClick={onClose}
             aria-current={active ? 'page' : undefined}
-            style={active ? partnerBrandColors(primaryColor) : undefined}
+            // Marca viva via CSS vars: o item ativo acompanha a cor da clínica
+            // em tempo real (preview do Estúdio), sem recálculo em JS.
             className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all ${
-              active ? '' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              active
+                ? 'bg-[var(--partner-primary)] text-[var(--partner-primary-fg)] shadow-sm'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
             }`}
           >
             <Icon size={18} />
@@ -78,18 +81,30 @@ export default function PartnerNav({ onClose, programName, primaryColor, logoSrc
   portalSlug: string
 }) {
   const router = useRouter()
-  const brandColors = partnerBrandColors(primaryColor)
+  // A marca viva vem do PartnerBrandProvider (reage ao preview do Estúdio sem
+  // F5). As props do layout continuam sendo o fallback para quando a sidebar
+  // é renderizada isolada (sem provider).
+  const brand = usePartnerBrand()
+  const activeProgramName = brand ? brand.brand.programName : programName
+  const activePrimaryColor = brand ? brand.brand.primaryColor : primaryColor
+  const activeLogoSrc = brand ? brand.brand.logoSrc : logoSrc
+
   return (
     <aside
       className="flex min-h-screen w-64 flex-col border-r border-slate-200 bg-white text-slate-900"
-      style={{ borderTop: `4px solid ${brandColors.backgroundColor}` }}
+      style={{ borderTop: '4px solid var(--partner-primary)' }}
     >
       <div className="border-b border-slate-100 px-5 py-5">
         <div className="flex items-center gap-3.5">
-          <PartnerBrandMark programName={programName} primaryColor={primaryColor} logoSrc={logoSrc} size="md" />
+          <PartnerBrandMark
+            programName={activeProgramName}
+            primaryColor={activePrimaryColor}
+            logoSrc={activeLogoSrc}
+            size="md"
+          />
           <div className="min-w-0">
             <h1 className="text-base font-bold leading-snug text-slate-950">
-              {programName}
+              {activeProgramName}
             </h1>
             <p className="text-[11px] font-medium leading-tight text-emerald-700">
               Acesso protegido por 2FA
@@ -101,7 +116,7 @@ export default function PartnerNav({ onClose, programName, primaryColor, logoSrc
 
       <nav aria-label="Portal do Parceiro" className="flex-1 space-y-1 px-3 py-5">
         <Suspense fallback={null}>
-          <PartnerNavLinks onClose={onClose} primaryColor={primaryColor} />
+          <PartnerNavLinks onClose={onClose} />
         </Suspense>
       </nav>
 

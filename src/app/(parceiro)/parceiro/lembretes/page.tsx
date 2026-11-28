@@ -107,7 +107,7 @@ export default function PartnerRemindersPage() {
         className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4"
       >
         <div className="flex items-center gap-2 font-bold text-slate-900">
-          <Bell size={18} className="text-teal-700" />
+          <Bell size={18} className="text-[var(--partner-primary)]" />
           <h2>Novo Lembrete</h2>
         </div>
 
@@ -119,7 +119,7 @@ export default function PartnerRemindersPage() {
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Ex.: Hidratação e registro diário"
             maxLength={120}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
           />
         </div>
 
@@ -131,14 +131,14 @@ export default function PartnerRemindersPage() {
             onChange={(e) => setBody(e.target.value)}
             placeholder="Escreva a orientação para os participantes..."
             maxLength={500}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[var(--partner-primary)] focus:outline-none"
           />
         </div>
 
         <button
           type="submit"
           disabled={sending || !title.trim() || !body.trim()}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#00695C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--partner-primary)] px-4 py-2 text-sm font-semibold text-[var(--partner-primary-fg)] hover:bg-[var(--partner-primary-hover)] disabled:opacity-50"
         >
           <Send size={15} />
           {sending ? 'Enviando...' : 'Enviar Lembrete'}

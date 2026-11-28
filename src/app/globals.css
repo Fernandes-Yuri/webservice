@@ -22,6 +22,18 @@
   --border-soft:       #e3ebe8;
   --text-muted:        #64748b;
   --shadow-soft:       0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px rgba(15, 60, 48, 0.04);
+
+  /* ── White-label do portal do parceiro ────────────────────────────────
+     Fallback neutro: o PartnerBrandProvider sobrescreve estes tokens no
+     container raiz com a cor real da clínica. Os derivados usam color-mix
+     sobre --partner-primary de propósito: quando a clínica troca a cor no
+     Estúdio White-Label, tudo acompanha na hora (zero F5). */
+  --partner-primary:        #475569;
+  --partner-primary-fg:     #ffffff;
+  --partner-primary-hover:  color-mix(in srgb, var(--partner-primary) 86%, #000000);
+  --partner-primary-soft:   color-mix(in srgb, var(--partner-primary) 10%, #ffffff);
+  --partner-primary-border: color-mix(in srgb, var(--partner-primary) 32%, #ffffff);
+  --partner-primary-ring:   color-mix(in srgb, var(--partner-primary) 45%, #ffffff);
 }
 
 @theme inline {
@@ -290,3 +302,35 @@ a {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #00A88440; border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: #00A884; }
+
+/* ── White-label: escopo do portal do parceiro ──────────────────────────
+   Tudo dentro de [data-partner-brand] usa os tokens de marca da clínica.
+   Cores semânticas de status (sucesso/pendente/erro) continuam nas classes
+   utilitárias do Tailwind e não são sobrescritas aqui. */
+[data-partner-brand] {
+  color-scheme: light;
+}
+
+[data-partner-brand] button,
+[data-partner-brand] a,
+[data-partner-brand] input,
+[data-partner-brand] select,
+[data-partner-brand] textarea {
+  outline-color: var(--partner-primary);
+}
+
+[data-partner-brand] ::selection {
+  color: var(--partner-primary-fg);
+  background: var(--partner-primary);
+}
+
+[data-partner-brand] input[type='checkbox'],
+[data-partner-brand] input[type='radio'] {
+  accent-color: var(--partner-primary);
+}
+
+/* Foco visível consistente com a marca (AA) em qualquer controle do portal. */
+[data-partner-brand] :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--partner-primary);
+  outline-offset: 2px;
+}
