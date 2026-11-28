@@ -280,7 +280,7 @@ function PartnerAgendaContent() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#00554A] transition"
           >
             <Plus size={14} />
-            + Novo Agendamento / Teleconsulta
+            Novo Agendamento / Teleconsulta
           </button>
           <select
             aria-label="Filtrar por modalidade"

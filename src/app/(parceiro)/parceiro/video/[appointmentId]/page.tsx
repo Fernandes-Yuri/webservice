@@ -1,19 +1,25 @@
 'use client'
 
 import { use, useEffect, useRef, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { Room, RoomEvent, Track, type RemoteTrack } from 'livekit-client'
-import { Video, VideoOff, Mic, MicOff, PhoneOff, ShieldAlert, AlertCircle } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
+import {
+  Video,
+  VideoOff,
+  Mic,
+  MicOff,
+  PhoneOff,
+  ShieldAlert,
+  AlertCircle,
+  Maximize2,
+  Minimize2,
+  Maximize,
+  Minimize,
+} from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
-
-interface VideoCallSession {
-  callId: string
-  roomName: string
-  livekitUrl: string
-  token: string
-  status: string
-  maxDurationSeconds: number
-}
+import {
+  usePartnerVideoCall,
+  type VideoCallSession,
+} from '@/components/PartnerVideoCallProvider'
 
 interface ActiveCallResponse {
   call?: {
@@ -44,28 +50,55 @@ export default function PartnerVideoRoomPage({
 }) {
   const { appointmentId } = use(params)
   const searchParams = useSearchParams()
-  const router = useRouter()
   const patientId = searchParams.get('patientId') || ''
 
-  const [call, setCall] = useState<VideoCallSession | null>(null)
-  const [connected, setConnected] = useState(false)
-  const [micEnabled, setMicEnabled] = useState(true)
-  const [camEnabled, setCamEnabled] = useState(true)
+  const {
+    connected,
+    micEnabled,
+    camEnabled,
+    localVideoTrack,
+    remoteVideoTrack,
+    connectToSession,
+    toggleMic,
+    toggleCam,
+    endCall,
+  } = usePartnerVideoCall()
+
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [cfmAccepted, setCfmAccepted] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const roomRef = useRef<Room | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
   const localVideoRef = useRef<HTMLVideoElement | null>(null)
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null)
 
   useEffect(() => {
-    return () => {
-      if (roomRef.current) {
-        void roomRef.current.disconnect()
-      }
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement))
     }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
   }, [])
+
+  useEffect(() => {
+    const el = localVideoRef.current
+    if (!connected || !localVideoTrack || !el) return
+    localVideoTrack.attach(el)
+    return () => {
+      localVideoTrack.detach(el)
+    }
+  }, [connected, localVideoTrack])
+
+  useEffect(() => {
+    const el = remoteVideoRef.current
+    if (!connected || !remoteVideoTrack || !el) return
+    remoteVideoTrack.attach(el)
+    return () => {
+      remoteVideoTrack.detach(el)
+    }
+  }, [connected, remoteVideoTrack])
 
   const startAndJoinCall = async () => {
     if (!patientId) {
@@ -108,33 +141,8 @@ export default function PartnerVideoRoomPage({
       if (!session) {
         throw new Error('Sessão de vídeo inválida retornada pelo servidor.')
       }
-      setCall(session)
 
-      const room = new Room()
-      roomRef.current = room
-
-      room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
-        if (track.kind === Track.Kind.Video && remoteVideoRef.current) {
-          track.attach(remoteVideoRef.current)
-        } else if (track.kind === Track.Kind.Audio) {
-          const el = track.attach()
-          document.body.appendChild(el)
-        }
-      })
-
-      room.on(RoomEvent.Disconnected, () => {
-        setConnected(false)
-      })
-
-      await room.connect(session.livekitUrl, session.token)
-      await room.localParticipant.enableCameraAndMicrophone()
-
-      const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera)
-      if (camPub?.videoTrack && localVideoRef.current) {
-        camPub.videoTrack.attach(localVideoRef.current)
-      }
-
-      setConnected(true)
+      await connectToSession(session, appointmentId, patientId)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao iniciar sala de vídeo.')
     } finally {
@@ -142,33 +150,15 @@ export default function PartnerVideoRoomPage({
     }
   }
 
-  const toggleMic = async () => {
-    if (!roomRef.current) return
-    const next = !micEnabled
-    await roomRef.current.localParticipant.setMicrophoneEnabled(next)
-    setMicEnabled(next)
-  }
-
-  const toggleCam = async () => {
-    if (!roomRef.current) return
-    const next = !camEnabled
-    await roomRef.current.localParticipant.setCameraEnabled(next)
-    setCamEnabled(next)
-  }
-
-  const endCall = async () => {
+  const toggleFullscreen = async () => {
     try {
-      if (call) {
-        await partnerApiFetch(`/api/parceiro/calls/${call.callId}/end`, {
-          method: 'POST',
-          body: JSON.stringify({ reason: 'ENDED_BY_PARTNER' }),
-        }).catch(() => null)
+      if (!document.fullscreenElement) {
+        await stageRef.current?.requestFullscreen()
+      } else {
+        await document.exitFullscreen()
       }
-      if (roomRef.current) {
-        await roomRef.current.disconnect()
-      }
-    } finally {
-      router.push('/parceiro/agenda')
+    } catch {
+      // Ignora caso o navegador bloqueie fullscreen fora de gesto do usuário.
     }
   }
 
@@ -228,24 +218,80 @@ export default function PartnerVideoRoomPage({
           </button>
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-2xl bg-slate-900 overflow-hidden aspect-video relative">
+        <div
+          ref={stageRef}
+          className={
+            isFullscreen
+              ? 'flex h-screen w-screen flex-col justify-between bg-slate-950 p-4'
+              : 'space-y-4'
+          }
+        >
+          <div
+            className={
+              localExpanded
+                ? `grid grid-cols-1 md:grid-cols-2 gap-4 ${isFullscreen ? 'flex-1 min-h-0' : ''}`
+                : `relative ${isFullscreen ? 'flex-1 min-h-0' : ''}`
+            }
+          >
+            <div
+              className={`rounded-2xl bg-slate-900 overflow-hidden relative ${
+                isFullscreen ? 'h-full w-full' : 'aspect-video'
+              }`}
+            >
               <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+              {!remoteVideoTrack && (
+                <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">
+                  Aguardando vídeo do paciente...
+                </div>
+              )}
               <span className="absolute bottom-3 left-3 rounded-lg bg-black/60 px-2.5 py-1 text-xs text-white">
                 Paciente
               </span>
             </div>
-            <div className="rounded-2xl bg-slate-800 overflow-hidden aspect-video relative">
-              <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
-              <span className="absolute bottom-3 left-3 rounded-lg bg-black/60 px-2.5 py-1 text-xs text-white">
+
+            <div
+              className={
+                localExpanded
+                  ? `rounded-2xl bg-slate-800 overflow-hidden relative ${
+                      isFullscreen ? 'h-full w-full' : 'aspect-video'
+                    }`
+                  : 'absolute bottom-3 right-3 z-10 w-36 sm:w-48 aspect-video rounded-xl bg-slate-800 overflow-hidden shadow-lg ring-2 ring-white/80'
+              }
+            >
+              <video
+                ref={localVideoRef}
+                autoPlay
+                muted
+                playsInline
+                className="w-full h-full object-cover -scale-x-100"
+              />
+              {(!camEnabled || !localVideoTrack) && (
+                <div className="absolute inset-0 flex items-center justify-center bg-slate-800/90 text-xs text-slate-300">
+                  Câmera desligada
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setLocalExpanded((prev) => !prev)}
+                aria-label={localExpanded ? 'Minimizar prévia da clínica' : 'Expandir prévia da clínica'}
+                title={localExpanded ? 'Minimizar prévia da clínica' : 'Expandir prévia da clínica'}
+                className="absolute top-2 right-2 rounded-lg bg-black/60 p-1.5 text-white hover:bg-black/80 transition-colors"
+              >
+                {localExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+              <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[11px] text-white">
                 Você (Clínica)
               </span>
             </div>
           </div>
 
-          <div className="flex items-center justify-center gap-3">
+          <div
+            className={`flex flex-wrap items-center justify-center gap-3 ${
+              isFullscreen ? 'pt-3' : ''
+            }`}
+          >
             <button
+              type="button"
               onClick={() => void toggleMic()}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${
                 micEnabled ? 'bg-slate-200 text-slate-800' : 'bg-red-100 text-red-700'
@@ -256,6 +302,7 @@ export default function PartnerVideoRoomPage({
             </button>
 
             <button
+              type="button"
               onClick={() => void toggleCam()}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${
                 camEnabled ? 'bg-slate-200 text-slate-800' : 'bg-red-100 text-red-700'
@@ -266,7 +313,17 @@ export default function PartnerVideoRoomPage({
             </button>
 
             <button
-              onClick={() => void endCall()}
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700"
+            >
+              {isFullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+              {isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void endCall(true)}
               className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
             >
               <PhoneOff size={16} />

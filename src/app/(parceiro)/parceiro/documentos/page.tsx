@@ -8,9 +8,11 @@ import { decryptRelayPayload, getOrCreateSessionE2eeKey } from '@/lib/partner-e2
 interface DocumentItem {
   docId: string
   patientUserId: string
+  patientName?: string | null
   docKind: string
-  status: string
+  status?: string
   ciphertextSizeBytes: number
+  ownerKeyFingerprint?: string | null
   committedAt?: string | null
   expiresAt: string
 }
@@ -184,40 +186,44 @@ export default function PartnerDocumentsPage() {
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {documents.map((doc) => (
-              <div
-                key={doc.docId}
-                className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-slate-900">{doc.docKind}</span>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                      {doc.status}
-                    </span>
+            {documents.map((doc) => {
+              const effectiveStatus = doc.status || 'READY_FOR_PICKUP'
+              const isReady = effectiveStatus === 'READY_FOR_PICKUP'
+              return (
+                <div
+                  key={doc.docId}
+                  className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">{doc.docKind}</span>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                        {isReady ? 'Pronto para leitura' : effectiveStatus}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Paciente: {doc.patientName?.trim() || doc.patientUserId} · {(doc.ciphertextSizeBytes / 1024).toFixed(1)} KB
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Paciente: {doc.patientUserId} · {(doc.ciphertextSizeBytes / 1024).toFixed(1)} KB
-                  </p>
-                </div>
 
-                {doc.status === 'READY_FOR_PICKUP' ? (
-                  <button
-                    disabled={busyDocId === doc.docId}
-                    onClick={() => void handleDecryptAndDownload(doc)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
-                  >
-                    <Download size={14} />
-                    {busyDocId === doc.docId ? 'Descriptografando...' : 'Descriptografar & Baixar'}
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                    <Check size={14} />
-                    Recebido
-                  </span>
-                )}
-              </div>
-            ))}
+                  {isReady ? (
+                    <button
+                      disabled={busyDocId === doc.docId}
+                      onClick={() => void handleDecryptAndDownload(doc)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#00695C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#00554A] disabled:opacity-50"
+                    >
+                      <Download size={14} />
+                      {busyDocId === doc.docId ? 'Descriptografando...' : 'Descriptografar & Baixar'}
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                      <Check size={14} />
+                      Recebido
+                    </span>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </div>

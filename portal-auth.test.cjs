@@ -1059,6 +1059,7 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
       return { program: currentProgram }
     } },
     '@/components/PartnerNav': nav,
+    '@/components/PartnerVideoCallProvider': ({ children }) => children,
   }).default
   const first = await layout({ children: 'Conteúdo' })
   const html = renderToStaticMarkup(first)
