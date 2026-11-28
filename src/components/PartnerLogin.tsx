@@ -6,9 +6,13 @@ import PartnerBrandMark from '@/components/PartnerBrandMark'
 import { partnerBrandColors } from '@/lib/partner-brand'
 
 type Setup = { secret: string; otpauthUri: string; recoveryCodes: string[] }
-export default function PartnerLogin({ programName, primaryColor, logoSrc, activation = false }: { programName: string; primaryColor?: string; logoSrc?: string; activation?: boolean }) {
+type LoginStep = 'password' | 'activate' | 'challenge'
+class PartnerMfaError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+export default function PartnerLogin({ programName, primaryColor, logoSrc, initialStep = 'password' }: { programName: string; primaryColor?: string; logoSrc?: string; initialStep?: LoginStep }) {
   const router = useRouter()
-  const [step, setStep] = useState(activation ? 'activate' : 'password')
+  const [step, setStep] = useState<LoginStep>(initialStep)
   const [setup, setSetup] = useState<Setup | null>(null)
   const [qr, setQr] = useState('')
   const [saved, setSaved] = useState(false)
@@ -17,7 +21,7 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
   async function send(action: string, body: object) {
     const res = await fetch(`/api/parceiro/mfa/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await res.json()
-    if (!res.ok) throw new Error(data.detail || 'Falha ao autenticar.')
+    if (!res.ok) throw new PartnerMfaError(data.detail || 'Falha ao autenticar.', res.status)
     return data
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -34,13 +38,24 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, activ
         // Navegação completa garante que o navegador carregue CSP e Permissions-Policy de /parceiro (LiveKit + câmera/microfone).
         window.location.replace('/parceiro')
       }
-    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao autenticar.') }
+    } catch (e) {
+      if (e instanceof PartnerMfaError && e.status === 403) {
+        setSetup(null); setSaved(false); setStep('password')
+      }
+      setError(e instanceof Error ? e.message : 'Falha ao autenticar.')
+    }
     finally { setBusy(false) }
   }
   async function enroll() {
     setBusy(true); setError('')
     try { const data = await send('setup', {}); setSetup(data); setQr(await QRCode.toDataURL(data.otpauthUri)) }
-    catch (e) { setError(e instanceof Error ? e.message : 'Falha ao ativar.') }
+    catch (e) {
+      if (e instanceof PartnerMfaError && e.status === 409) setStep('challenge')
+      else if (e instanceof PartnerMfaError && e.status === 403) {
+        setSetup(null); setSaved(false); setStep('password')
+      }
+      setError(e instanceof Error ? e.message : 'Falha ao ativar.')
+    }
     finally { setBusy(false) }
   }
   const brandColors = partnerBrandColors(primaryColor)

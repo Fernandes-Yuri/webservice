@@ -864,13 +864,15 @@ test('rotas de agendamentos do parceiro validam appointmentId e frontend segue D
 })
 
 const partnerAuth = () => load('src/lib/partnerAuth.ts')
-function tenantRequest(pathname = '/parceiro', token = '', host = 'clinic.bragasaude.online', method = 'GET') {
+function tenantRequest(pathname = '/parceiro', token = '', host = 'clinic.bragasaude.online', method = 'GET', challenge = '') {
   const url = 'https://' + host + pathname
-  const req = new Request(url, { method, headers: { host, origin: 'https://' + host, cookie: '__Host-braga_partner_session=' + token } })
+  const cookies = ['__Host-braga_partner_session=' + token]
+  if (challenge) cookies.push('__Host-braga_partner_challenge=' + challenge)
+  const req = new Request(url, { method, headers: { host, origin: 'https://' + host, cookie: cookies.join('; ') } })
   req.nextUrl = new URL(url)
   return req
 }
-const identity = mfaVerified => ({ userId: 'uid', email: 'owner@example.test', programId: 'pid', portalSlug: 'clinic', sessionVersion: 1, mfaVerified, exp: Math.floor(Date.now()/1000)+300 })
+const identity = (mfaVerified, mfaStatus) => ({ userId: 'uid', email: 'owner@example.test', programId: 'pid', portalSlug: 'clinic', sessionVersion: 1, mfaVerified, ...(mfaStatus ? { mfaStatus } : {}), exp: Math.floor(Date.now()/1000)+300 })
 test('cookie assinado rejeita adulteração, expiração e cross-tenant', async () => {
   const auth = partnerAuth()
   const token = await auth.signPartnerSession(identity(true))
@@ -880,14 +882,21 @@ test('cookie assinado rejeita adulteração, expiração e cross-tenant', async 
 test('middleware isola hosts, sobrescreve slug e aplica hard gate a páginas e APIs', async () => {
   const auth = partnerAuth()
   const middleware = load('src/middleware.ts', { './lib/partnerAuth': auth, './lib/rate-limiter': { getClientIp: () => 'test', isBlocked: () => false, checkRateLimit: () => ({ allowed: true }) } }).middleware
-  const pending = await auth.signPartnerSession(identity(false))
+  const pending = await auth.signPartnerSession(identity(false, 'SETUP'))
+  const challenge = await auth.signPartnerSession(identity(false, 'CHALLENGE'))
   const verified = await auth.signPartnerSession(identity(true))
   for (const path of ['/dashboard', '/admin/users', '/api/admin/login']) assert.equal((await middleware(tenantRequest(path))).status, 404)
   assert.equal((await middleware(tenantRequest('/parceiro', '', 'admin.bragasaude.online'))).status, 404)
   assert.equal((await middleware(tenantRequest('/dashboard', '', 'admin.bragasaude.online'))).status, 200)
   const denied = await middleware(tenantRequest('/api/parceiro/program', pending))
   assert.equal(denied.status, 403); assert.equal((await denied.json()).detail, 'MFA_REQUIRED')
-  assert.match((await middleware(tenantRequest('/entrar', pending))).headers.get('location'), /ativar-2fa$/)
+  assert.match((await middleware(tenantRequest('/entrar', pending, 'clinic.bragasaude.online', 'GET', 'fake'))).headers.get('location'), /ativar-2fa$/)
+  assert.equal((await middleware(tenantRequest('/entrar', challenge, 'clinic.bragasaude.online', 'GET', 'fake'))).status, 200)
+  assert.match((await middleware(tenantRequest('/ativar-2fa', challenge, 'clinic.bragasaude.online', 'GET', 'fake'))).headers.get('location'), /entrar$/)
+  const expired = await middleware(tenantRequest('/ativar-2fa', pending))
+  assert.match(expired.headers.get('location'), /entrar$/)
+  assert.match(expired.headers.get('set-cookie'), /__Host-braga_partner_session=;/)
+  assert.match(expired.headers.get('set-cookie'), /__Host-braga_partner_challenge=;/)
   for (const path of ['/api/parceiro/mfa/confirm', '/api/parceiro/logout']) assert.equal((await middleware(tenantRequest(path, pending))).status, 200)
   const req = tenantRequest('/api/parceiro/program', verified); req.headers.set('x-partner-slug', 'forged')
   const allowed = await middleware(req)
@@ -909,6 +918,7 @@ test('apenas confirmação válida promove cookie MFA; falhas e origem externa n
   assert.equal((await handler(req('abcdef'), ctx)).status, 422)
   assert.equal(calls, 0)
   const failed = await handler(req('123456'), ctx); assert.equal(failed.status, 401); assert.equal(failed.headers.get('set-cookie'), null)
+  assert.match((await failed.json()).detail, /Código inválido ou já utilizado/)
   upstreamOK = true
   const response = await handler(req('123456'), ctx)
   assert.equal(response.status, 200)
@@ -923,12 +933,13 @@ test('apenas confirmação válida promove cookie MFA; falhas e origem externa n
 test('login deriva tenant do host, guarda desafio em HttpOnly e não autentica antes do segundo fator', async () => {
   const auth = partnerAuth()
   const calls = []
+  let upstreamStatus = 'MFA_SETUP_REQUIRED'
   const handler = load('src/app/api/parceiro/mfa/[action]/route.ts', {
     '@/lib/partnerAuth': auth,
     '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
   }, async (url, init) => {
     calls.push({ url, body: JSON.parse(init.body) })
-    return Response.json({ ...identity(false), status: 'MFA_SETUP_REQUIRED', challengeToken: 'test-challenge' })
+    return Response.json({ ...identity(false), status: upstreamStatus, challengeToken: 'test-challenge' })
   }).POST
   const response = await handler(new Request('https://clinic.bragasaude.online/api/parceiro/mfa/login-step1', {
     method: 'POST', headers: { host: 'clinic.bragasaude.online', origin: 'https://clinic.bragasaude.online' },
@@ -942,8 +953,68 @@ test('login deriva tenant do host, guarda desafio em HttpOnly e não autentica a
   const token = cookie.match(/__Host-braga_partner_session=([^;]+)/)[1]
   const session = await auth.readPartnerSession(tenantRequest('/parceiro', token))
   assert.equal(session.mfaVerified, false)
+  assert.equal(session.mfaStatus, 'SETUP')
   const bridge = load('src/lib/partner-gateway.ts', { ...moderationMocks(), '@/lib/partnerAuth': auth })
   await assert.rejects(() => bridge.requirePartnerSession(tenantRequest('/api/parceiro/program', token)), e => e.status === 403 && e.message === 'MFA_REQUIRED')
+
+  upstreamStatus = 'MFA_CHALLENGE_REQUIRED'
+  const challengeResponse = await handler(new Request('https://clinic.bragasaude.online/api/parceiro/mfa/login-step1', {
+    method: 'POST', headers: { host: 'clinic.bragasaude.online', origin: 'https://clinic.bragasaude.online' },
+    body: JSON.stringify({ email: 'owner@example.test', password: 'fictional-password' }),
+  }), { params: Promise.resolve({ action: 'login-step1' }) })
+  const challengeCookie = challengeResponse.headers.get('set-cookie')
+  const challengeToken = challengeCookie.match(/__Host-braga_partner_session=([^;]+)/)[1]
+  assert.equal((await auth.readPartnerSession(tenantRequest('/entrar', challengeToken))).mfaStatus, 'CHALLENGE')
+})
+
+test('challenge expirado limpa cookies pendentes e orienta novo login', async () => {
+  const auth = partnerAuth()
+  const pending = await auth.signPartnerSession(identity(false, 'CHALLENGE'))
+  const handler = load('src/app/api/parceiro/mfa/[action]/route.ts', {
+    '@/lib/partnerAuth': auth,
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  }, async () => Response.json({ detail: 'internal detail' }, { status: 403 })).POST
+  const response = await handler(new Request('https://clinic.bragasaude.online/api/parceiro/mfa/login-step2', {
+    method: 'POST',
+    headers: { host: 'clinic.bragasaude.online', origin: 'https://clinic.bragasaude.online', cookie: `__Host-braga_partner_session=${pending}; __Host-braga_partner_challenge=expired` },
+    body: JSON.stringify({ code: '123456' }),
+  }), { params: Promise.resolve({ action: 'login-step2' }) })
+  assert.equal(response.status, 403)
+  assert.equal((await response.json()).detail, 'Sessão de verificação expirada. Entre novamente com e-mail e senha.')
+  const cookie = response.headers.get('set-cookie')
+  assert.match(cookie, /__Host-braga_partner_session=;/)
+  assert.match(cookie, /__Host-braga_partner_challenge=;/)
+  assert.doesNotMatch(cookie, /internal detail/)
+})
+
+test('setup já ativo muda a sessão para challenge e rate limit traz orientação clara', async () => {
+  const auth = partnerAuth()
+  const pending = await auth.signPartnerSession(identity(false, 'SETUP'))
+  const request = () => new Request('https://clinic.bragasaude.online/api/parceiro/mfa/setup', {
+    method: 'POST',
+    headers: { host: 'clinic.bragasaude.online', origin: 'https://clinic.bragasaude.online', cookie: `__Host-braga_partner_session=${pending}; __Host-braga_partner_challenge=active` },
+    body: '{}',
+  })
+  const mocks = {
+    '@/lib/partnerAuth': auth,
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },
+  }
+  const conflictHandler = load('src/app/api/parceiro/mfa/[action]/route.ts', mocks, async () => Response.json({}, { status: 409 })).POST
+  const conflict = await conflictHandler(request(), { params: Promise.resolve({ action: 'setup' }) })
+  assert.equal(conflict.status, 409)
+  assert.match((await conflict.json()).detail, /já está ativada/)
+  const token = conflict.headers.get('set-cookie').match(/__Host-braga_partner_session=([^;]+)/)[1]
+  assert.equal((await auth.readPartnerSession(tenantRequest('/entrar', token))).mfaStatus, 'CHALLENGE')
+
+  let called = false
+  const limitedHandler = load('src/app/api/parceiro/mfa/[action]/route.ts', {
+    ...mocks,
+    '@/lib/rate-limiter': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: false }) },
+  }, async () => { called = true; return Response.json({}) }).POST
+  const limited = await limitedHandler(request(), { params: Promise.resolve({ action: 'setup' }) })
+  assert.equal(limited.status, 429)
+  assert.equal((await limited.json()).detail, 'Muitas tentativas. Aguarde alguns minutos e tente novamente.')
+  assert.equal(called, false)
 })
 
 test('logo público usa o host, mantém headers de imagem e isola clínicas', async () => {
@@ -1034,6 +1105,7 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
   const loginPage = load('src/components/PartnerLoginPage.tsx', {
     'next/headers': { headers: async () => request.headers },
     '@/lib/public-partner': publicPartner,
+    '@/lib/partnerAuth': { readPartnerSession: async () => null },
     '@/components/PartnerLogin': load('src/components/PartnerLogin.tsx', components).default,
   }).default
   for (const [file, heading] of [
@@ -1056,6 +1128,16 @@ test('login, ativação e navegação renderizam a marca real do programa', asyn
     const metadata = await pageModule.generateMetadata()
     assert.equal(metadata.title, 'Horizonte Cuida — Portal do Parceiro')
   }
+
+  const challengeLoginPage = load('src/components/PartnerLoginPage.tsx', {
+    'next/headers': { headers: async () => request.headers },
+    '@/lib/public-partner': publicPartner,
+    '@/lib/partnerAuth': { readPartnerSession: async () => ({ ...identity(false, 'CHALLENGE'), portalSlug: brand.portalSlug }) },
+    '@/components/PartnerLogin': load('src/components/PartnerLogin.tsx', components).default,
+  }).default
+  const challengeHtml = renderToStaticMarkup(await challengeLoginPage({}))
+  assert.match(challengeHtml, /Código do autenticador ou de recuperação/)
+  assert.doesNotMatch(challengeHtml, /name="password"/)
 
   const nav = load('src/components/PartnerNav.tsx', components).default
   const session = { ...identity(true), portalSlug: brand.portalSlug }

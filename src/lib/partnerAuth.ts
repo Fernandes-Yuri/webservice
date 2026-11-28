@@ -4,7 +4,7 @@ export const PARTNER_COOKIE = '__Host-braga_partner_session'
 export const CHALLENGE_COOKIE = '__Host-braga_partner_challenge'
 export interface PartnerSession {
   userId: string; email: string; programId: string; portalSlug: string
-  sessionVersion: number; mfaVerified: boolean; exp: number
+  sessionVersion: number; mfaVerified: boolean; mfaStatus?: 'SETUP' | 'CHALLENGE'; exp: number
 }
 export function partnerSlug(host: string | null): string | null {
   const match = (host || '').toLowerCase().replace(/:\d+$/, '').match(/^([a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?)\.bragasaude\.online$/)
@@ -30,7 +30,7 @@ export async function readPartnerSession(request: Request): Promise<PartnerSessi
     const bytes = Uint8Array.from(signature.match(/../g)!, v => parseInt(v, 16))
     if (!await crypto.subtle.verify('HMAC', await key(), bytes, new TextEncoder().encode('partner-session:' + payload))) return null
     const s = JSON.parse(decodeURIComponent(escape(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))))
-    if (!['userId', 'email', 'programId', 'portalSlug'].every(k => typeof s[k] === 'string' && s[k]) || !Number.isInteger(s.sessionVersion) || typeof s.mfaVerified !== 'boolean' || !Number.isFinite(s.exp) || s.exp <= Date.now()/1000 || s.exp > Date.now()/1000 + 3600 || s.portalSlug !== partnerSlug(request.headers.get('host'))) return null
+    if (!['userId', 'email', 'programId', 'portalSlug'].every(k => typeof s[k] === 'string' && s[k]) || !Number.isInteger(s.sessionVersion) || typeof s.mfaVerified !== 'boolean' || (s.mfaStatus !== undefined && !['SETUP', 'CHALLENGE'].includes(s.mfaStatus)) || !Number.isFinite(s.exp) || s.exp <= Date.now()/1000 || s.exp > Date.now()/1000 + 3600 || s.portalSlug !== partnerSlug(request.headers.get('host'))) return null
     return s
   } catch { return null }
 }

@@ -1,5 +1,5 @@
 import { NextResponse, NextRequest } from 'next/server'
-import { partnerSlug, readPartnerSession } from './lib/partnerAuth'
+import { CHALLENGE_COOKIE, PARTNER_COOKIE, cookieValue, partnerSlug, readPartnerSession, setPartnerCookie } from './lib/partnerAuth'
 import { getClientIp, isBlocked, checkRateLimit } from './lib/rate-limiter'
 
 // AUD-WS(M): antes este arquivo duplicava getIp(), limited(), uma blocklist
@@ -69,7 +69,17 @@ export async function middleware(req: NextRequest) {
       const exception = within('/api/parceiro/mfa') || path === '/api/parceiro/logout'
       if (!exception && !session?.mfaVerified) return NextResponse.json({ detail: session ? 'MFA_REQUIRED' : 'UNAUTHORIZED' }, { status: session ? 403 : 401 })
     } else if (!asset) {
-      if (session && !session.mfaVerified && path !== '/ativar-2fa') return NextResponse.redirect(new URL('/ativar-2fa', req.url))
+      if (session && !session.mfaVerified && !cookieValue(req, CHALLENGE_COOKIE)) {
+        const response = NextResponse.redirect(new URL('/entrar', req.url))
+        setPartnerCookie(response, PARTNER_COOKIE, '', 0)
+        setPartnerCookie(response, CHALLENGE_COOKIE, '', 0)
+        return response
+      }
+      if (session && !session.mfaVerified) {
+        const mfaStatus = session.mfaStatus || 'SETUP'
+        if (mfaStatus === 'CHALLENGE' && path !== '/entrar') return NextResponse.redirect(new URL('/entrar', req.url))
+        if (mfaStatus === 'SETUP' && path !== '/ativar-2fa') return NextResponse.redirect(new URL('/ativar-2fa', req.url))
+      }
       if (within('/parceiro') || path === '/' || path === '/ativar-2fa') {
         if (!session) return NextResponse.redirect(new URL('/entrar', req.url))
         if (session.mfaVerified && (path === '/' || path === '/ativar-2fa')) return NextResponse.redirect(new URL('/parceiro', req.url))
