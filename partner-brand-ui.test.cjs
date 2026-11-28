@@ -297,6 +297,27 @@ test('cofre usa o identificador real do programa devolvido pelo gateway', () => 
   assert.doesNotMatch(source, /programRes\?\.program\?\.id/)
 })
 
+test('resumo autorizado renderiza KPIs legíveis sem expor JSON bruto', () => {
+  const pageSource = fs.readFileSync(
+    path.join(ROOT, 'src/app/(parceiro)/parceiro/participantes/page.tsx'),
+    'utf8',
+  )
+  const kpiSource = fs.readFileSync(path.join(ROOT, 'src/components/PartnerSummaryKpis.tsx'), 'utf8')
+
+  assert.match(pageSource, /PartnerSummaryKpis/)
+  assert.match(pageSource, /summary\?days=\$\{summaryDays\}/)
+  assert.doesNotMatch(pageSource, /JSON\.stringify\(summary/)
+  for (const label of [
+    'Indicadores compartilhados',
+    'Passos por dia',
+    'Minutos ativos por dia',
+    'Distância por dia',
+    'Água por dia',
+  ]) {
+    assert.match(kpiSource, new RegExp(label))
+  }
+})
+
 // ─────────────── metadados tenant-branded das páginas públicas ───────────────
 
 const PUBLIC_PAGE_FILES = ['src/app/entrar/page.tsx', 'src/app/ativar-2fa/page.tsx']

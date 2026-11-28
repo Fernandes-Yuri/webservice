@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Users, Send, Bot, UserCheck, RefreshCw, AlertCircle, Video } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
+import PartnerSummaryKpis from '@/components/PartnerSummaryKpis'
 
 interface ParticipantItem {
   patientUserId: string
@@ -28,6 +29,7 @@ export default function PartnerParticipantsPage() {
   const [participants, setParticipants] = useState<ParticipantItem[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
+  const [summaryDays, setSummaryDays] = useState(30)
   const [messages, setMessages] = useState<DirectMessage[]>([])
   const [threadMode, setThreadMode] = useState<string>('HUMAN_ACTIVE')
   const [messageInput, setMessageInput] = useState('')
@@ -89,7 +91,7 @@ export default function PartnerParticipantsPage() {
     try {
       const [sumRes, msgRes] = await Promise.all([
         partnerApiFetch<Record<string, unknown>>(
-          `/api/parceiro/participants/${patientId}/summary`,
+          `/api/parceiro/participants/${patientId}/summary?days=${summaryDays}`,
         ).catch(() => null),
         partnerApiFetch<{
           messages: DirectMessage[]
@@ -117,7 +119,7 @@ export default function PartnerParticipantsPage() {
         setChatDisabled(false)
       }
     }
-  }, [])
+  }, [directPartnerChatEnabled, summaryDays])
 
   useEffect(() => {
     // setState fora do corpo síncrono do effect (evita cascata de renders)
@@ -165,9 +167,9 @@ export default function PartnerParticipantsPage() {
     <div className="max-w-6xl space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Participantes & Chat Direto</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Participantes e atendimento</h1>
           <p className="text-sm text-slate-500">
-            Pacientes vinculados ao programa da clínica, resumo autorizado e handoff IA.
+            Acompanhe os indicadores autorizados e converse com seus pacientes.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -262,7 +264,7 @@ export default function PartnerParticipantsPage() {
                       href="/parceiro/estudio"
                       className="mt-3 inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50/80 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
                     >
-                      Abrir Estúdio
+                      Abrir personalização
                     </Link>
                   </div>
                 </div>
@@ -307,14 +309,11 @@ export default function PartnerParticipantsPage() {
               </div>
 
               {summary && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    Resumo Autorizado
-                  </p>
-                  <pre className="text-xs text-slate-700 bg-slate-50 rounded-xl p-3 overflow-x-auto max-h-40">
-                    {JSON.stringify(summary, null, 2)}
-                  </pre>
-                </div>
+                <PartnerSummaryKpis
+                  data={summary}
+                  selectedDays={summaryDays}
+                  onDaysChange={setSummaryDays}
+                />
               )}
 
               <div className="rounded-2xl border border-slate-200 bg-white flex flex-col h-[420px]">
