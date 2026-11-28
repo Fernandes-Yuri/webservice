@@ -34,6 +34,7 @@ import {
   Users,
 } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
+import TechnicalInfo from '@/components/TechnicalInfo'
 import { decryptRelayPayload, getOrCreateSessionE2eeKey } from '@/lib/partner-e2ee'
 import {
   createVault,
@@ -117,6 +118,16 @@ function formatDate(value: string | null | undefined): string {
   return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString('pt-BR')
 }
 
+const DOCUMENT_KIND_LABELS: Record<string, string> = {
+  HEALTH_METRICS_PDF: 'Relatório de saúde',
+  PRE_CONSULTATION_PDF: 'Preparação para consulta',
+  EXAMS_ORGANIZER_PDF: 'Organização de exames',
+}
+
+function documentKindLabel(kind: string): string {
+  return DOCUMENT_KIND_LABELS[kind] || 'Documento do paciente'
+}
+
 function safeDownloadName(value: string, fallback: string): string {
   const cleaned = value.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 120)
   return cleaned || fallback
@@ -198,9 +209,9 @@ export default function PartnerVaultPanel() {
         let pid = programId
         if (!pid) {
           const programRes = await partnerApiFetch<{
-            program?: { id?: string | null } | null
+            program?: { programId?: string | null } | null
           }>('/api/parceiro/program')
-          pid = programRes?.program?.id || null
+          pid = programRes?.program?.programId || null
           if (!pid) throw new Error('Não foi possível identificar o programa da clínica.')
           setProgramId(pid)
         }
@@ -266,12 +277,12 @@ export default function PartnerVaultPanel() {
     if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
       setFeedback({
         type: 'err',
-        text: `A passphrase precisa ter pelo menos ${MIN_PASSPHRASE_LENGTH} caracteres.`,
+        text: `A senha do cofre precisa ter pelo menos ${MIN_PASSPHRASE_LENGTH} caracteres.`,
       })
       return
     }
     if (passphrase !== confirmPassphrase) {
-      setFeedback({ type: 'err', text: 'A confirmação não confere com a passphrase.' })
+      setFeedback({ type: 'err', text: 'A confirmação não confere com a senha do cofre.' })
       return
     }
 
@@ -348,7 +359,7 @@ export default function PartnerVaultPanel() {
         type: 'err',
         text:
           unlockMode === 'passphrase'
-            ? 'Não foi possível desbloquear: passphrase incorreta ou configuração do cofre inválida.'
+            ? 'Não foi possível desbloquear: a senha do cofre está incorreta.'
             : 'Não foi possível desbloquear com esse código de recuperação. Confira o código e tente novamente.',
       })
     } finally {
@@ -384,10 +395,11 @@ export default function PartnerVaultPanel() {
       const sessionKey = await getOrCreateSessionE2eeKey()
       if (
         doc.ownerKeyFingerprint &&
-        doc.ownerKeyFingerprint !== sessionKey.fingerprintShort
+        !doc.ownerKeyFingerprint.startsWith(sessionKey.fingerprintShort) &&
+        !sessionKey.fingerprintShort.startsWith(doc.ownerKeyFingerprint)
       ) {
         throw new Error(
-          `A chave E2EE desta sessão (${sessionKey.fingerprintShort}) não é a que cifrou o documento (${doc.ownerKeyFingerprint}). Ative novamente a chave da sessão na página de documentos e tente de novo.`,
+          'Este arquivo foi enviado para uma proteção antiga. Solicite uma nova cópia para conseguir guardá-lo.',
         )
       }
 
@@ -396,7 +408,7 @@ export default function PartnerVaultPanel() {
         wrappedDekJson?: string | null
       }>(`/api/parceiro/documents/${doc.docId}/download-url`)
       if (!bundle.senderPublicKey || !bundle.wrappedDekJson) {
-        throw new Error('Metadados E2EE incompletos para decifrar o documento.')
+        throw new Error('Este documento está incompleto. Solicite uma nova cópia.')
       }
 
       const ciphertextResponse = await fetch(
@@ -410,7 +422,7 @@ export default function PartnerVaultPanel() {
         throw new Error(
           data && typeof data.detail === 'string'
             ? data.detail
-            : 'Falha ao baixar o ciphertext do Blind Relay.',
+            : 'Não foi possível obter o documento. Tente novamente em alguns instantes.',
         )
       }
 
@@ -424,7 +436,7 @@ export default function PartnerVaultPanel() {
         })
       } catch {
         throw new Error(
-          'Não foi possível decifrar o documento com a chave desta sessão. Ative a chave E2EE correta na página de documentos e tente novamente.',
+          'Este documento não pode ser aberto neste navegador. Solicite uma nova cópia.',
         )
       }
 
@@ -458,7 +470,7 @@ export default function PartnerVaultPanel() {
       setRelayDocs(documentsRes.documents || [])
       setFeedback({
         type: 'ok',
-        text: 'Documento cifrado e guardado no Google Drive. O original no Blind Relay foi confirmado.',
+        text: 'Documento protegido e guardado no Google Drive.',
       })
     } catch (err) {
       setFeedback({ type: 'err', text: errorMessage(err, 'Não foi possível guardar o documento no cofre.') })
@@ -484,7 +496,7 @@ export default function PartnerVaultPanel() {
       anchor.download = safeDownloadName(friendlyName, `${docId}.pdf`)
       anchor.click()
       URL.revokeObjectURL(objectUrl)
-      setFeedback({ type: 'ok', text: 'Documento decifrado localmente e baixado.' })
+      setFeedback({ type: 'ok', text: 'Documento baixado com segurança.' })
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -502,7 +514,7 @@ export default function PartnerVaultPanel() {
     if (!programId || !selectedPatientId) return
     if (
       !window.confirm(
-        'Excluir este documento cifrado do Google Drive? A ação remove também a entrada do manifesto e não pode ser desfeita.',
+        'Excluir este documento do Google Drive? Esta ação não pode ser desfeita.',
       )
     ) {
       return
@@ -538,7 +550,7 @@ export default function PartnerVaultPanel() {
     return (
       <section aria-labelledby="partner-vault-title" className="max-w-3xl">
         <h2 id="partner-vault-title" className="sr-only">
-          Cofre Zero-Knowledge
+          Cofre de documentos
         </h2>
         <p className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
           <Loader2 size={16} className="animate-spin" />
@@ -560,12 +572,18 @@ export default function PartnerVaultPanel() {
           </span>
           <div>
             <h2 id="partner-vault-title" className="text-lg font-bold text-slate-900">
-              Cofre Zero-Knowledge (documentos cifrados)
+              Cofre de documentos
             </h2>
-            <p className="text-sm text-slate-500">
-              A chave do cofre nunca sai deste navegador. Descriptografia e criptografia
-              acontecem localmente.
-            </p>
+            <div className="text-sm text-slate-500">
+              <p>
+                Seus arquivos ficam protegidos e somente pessoas autorizadas da clínica podem
+                abri-los.
+              </p>
+              <TechnicalInfo>
+                O cofre usa proteção Zero-Knowledge: criptografia e abertura acontecem neste
+                navegador, sem enviar a senha ou a chave de acesso ao servidor.
+              </TechnicalInfo>
+            </div>
           </div>
         </div>
         {phase === 'unlocked' && (
@@ -607,14 +625,13 @@ export default function PartnerVaultPanel() {
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
         >
           <p className="text-sm text-slate-600">
-            O cofre ainda não existe. Crie uma passphrase forte (mínimo{' '}
-            {MIN_PASSPHRASE_LENGTH} caracteres). Ela NÃO é enviada ao servidor: só uma
-            configuração pública de derivação de chave é salva.
+            Crie uma senha forte para proteger o cofre, com pelo menos{' '}
+            {MIN_PASSPHRASE_LENGTH} caracteres. Essa senha não é enviada ao portal.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="vault-passphrase" className="mb-1 block text-sm font-semibold text-slate-700">
-                Passphrase do cofre
+                Senha do cofre
               </label>
               <input
                 id="vault-passphrase"
@@ -629,7 +646,7 @@ export default function PartnerVaultPanel() {
             </div>
             <div>
               <label htmlFor="vault-passphrase-confirm" className="mb-1 block text-sm font-semibold text-slate-700">
-                Confirmar passphrase
+                Confirmar senha
               </label>
               <input
                 id="vault-passphrase-confirm"
@@ -657,7 +674,7 @@ export default function PartnerVaultPanel() {
             Guarde o código de recuperação agora
           </p>
           <p className="text-sm text-amber-900">
-            Este código é a ÚNICA forma de recuperar o cofre se a passphrase for esquecida. Ele
+            Este código é a única forma de recuperar o cofre se a senha for esquecida. Ele
             não será exibido novamente.
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -707,7 +724,7 @@ export default function PartnerVaultPanel() {
               className={unlockMode === 'passphrase' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
             >
               <KeyRound size={15} />
-              Passphrase
+              Senha do cofre
             </button>
             <button
               type="button"
@@ -722,7 +739,7 @@ export default function PartnerVaultPanel() {
           {unlockMode === 'passphrase' ? (
             <div>
               <label htmlFor="vault-unlock-passphrase" className="mb-1 block text-sm font-semibold text-slate-700">
-                Passphrase do cofre
+                Senha do cofre
               </label>
               <input
                 id="vault-unlock-passphrase"
@@ -803,11 +820,11 @@ export default function PartnerVaultPanel() {
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <FileLock2 size={16} className="text-slate-400" />
-              Blind Relay — documentos pendentes de guardar
+              Documentos aguardando armazenamento
             </div>
             {relayDocs.filter((doc) => doc.patientUserId === selectedPatientId).length === 0 ? (
               <p className="text-sm text-slate-500">
-                Nenhum documento deste paciente na fila do Blind Relay.
+                Nenhum documento deste paciente aguardando armazenamento.
               </p>
             ) : (
               <ul className="divide-y divide-slate-100">
@@ -822,9 +839,11 @@ export default function PartnerVaultPanel() {
                     return (
                       <li key={doc.docId} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                          <p className="text-sm font-semibold text-slate-900">{doc.docKind || 'Documento'}</p>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {documentKindLabel(doc.docKind)}
+                          </p>
                           <p className="text-xs text-slate-500">
-                            {formatBytes(doc.ciphertextSizeBytes)} cifrados ·{' '}
+                            {formatBytes(doc.ciphertextSizeBytes)} ·{' '}
                             {doc.committedAt ? formatDate(doc.committedAt) : 'data indisponível'}
                           </p>
                         </div>
@@ -836,7 +855,7 @@ export default function PartnerVaultPanel() {
                         ) : effectiveStatus !== 'READY_FOR_PICKUP' ? (
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
                             <CheckCircle2 size={14} />
-                            Recebido no Blind Relay ({effectiveStatus.toLowerCase()})
+                            Recebido com segurança
                           </span>
                         ) : (
                           <button
@@ -927,12 +946,14 @@ export default function PartnerVaultPanel() {
             )}
           </div>
 
-          <p className="text-xs text-slate-500">
-            Ao salvar, o documento é decifrado neste navegador, re-cifrado com a chave do cofre e
-            enviado ao seu Google Drive. O conteúdo do documento, a passphrase e a chave nunca são
-            transmitidos ao portal. O manifesto <code>{VAULT_MANIFEST_FILE_NAME}</code> também é
-            cifrado.
-          </p>
+          <div className="text-xs text-slate-500">
+            <p>Os documentos permanecem protegidos antes de serem enviados ao Google Drive.</p>
+            <TechnicalInfo>
+              O arquivo é aberto e protegido novamente neste navegador. O conteúdo, a senha e a
+              chave nunca são enviados ao portal. O índice técnico{' '}
+              <code>{VAULT_MANIFEST_FILE_NAME}</code> também é protegido.
+            </TechnicalInfo>
+          </div>
         </div>
       )}
     </section>

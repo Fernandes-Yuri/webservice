@@ -281,7 +281,7 @@ export default function PartnerStudioPage() {
   if (loading) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-        Carregando Estúdio White-Label...
+        Carregando personalização...
       </div>
     )
   }
@@ -289,7 +289,7 @@ export default function PartnerStudioPage() {
   return (
     <div className="max-w-6xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Estúdio White-Label</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Personalizar portal</h1>
         <p className="text-sm text-slate-500">
           Configure marca, assistente virtual, políticas da recepção IA e prévia do app da clínica.
         </p>
@@ -647,7 +647,7 @@ export default function PartnerStudioPage() {
             className="inline-flex items-center gap-2 rounded-xl bg-[var(--partner-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--partner-primary-fg)] shadow-sm hover:bg-[var(--partner-primary-hover)] disabled:opacity-60 transition"
           >
             <Save size={16} />
-            {saving ? 'Salvando...' : 'Salvar Estúdio White-Label'}
+            {saving ? 'Salvando...' : 'Salvar personalização'}
           </button>
         </form>
 

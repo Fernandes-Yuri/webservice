@@ -19,12 +19,12 @@ import {
 
 const NAV_ITEMS: Array<{ href: string; label: string; icon: LucideIcon }> = [
   { href: '/parceiro', label: 'Visão Geral', icon: LayoutDashboard },
-  { href: '/parceiro/estudio', label: 'Estúdio White-Label', icon: Palette },
+  { href: '/parceiro/estudio', label: 'Personalizar portal', icon: Palette },
   { href: '/parceiro/participantes', label: 'Participantes & Chat', icon: Users },
   { href: '/parceiro/agenda', label: 'Agenda', icon: Calendar },
   { href: '/parceiro/agenda?modality=REMOTE', label: 'Teleconsultas', icon: Video },
   { href: '/parceiro/lembretes', label: 'Lembretes', icon: Bell },
-  { href: '/parceiro/documentos', label: 'Documentos E2EE', icon: FileLock2 },
+  { href: '/parceiro/documentos', label: 'Documentos seguros', icon: FileLock2 },
 ]
 
 function PartnerNavLinks({ onClose }: { onClose?: () => void }) {
@@ -122,7 +122,7 @@ export default function PartnerNav({ onClose, programName, primaryColor, logoSrc
 
       <div className="border-t border-slate-100 px-3 pb-5 pt-4">
         <button
-          onClick={async () => { await fetch('/api/parceiro/logout', { method: 'POST' }); sessionStorage.removeItem('braga_partner_e2ee_jwk_v1'); router.replace('/entrar') }}
+          onClick={async () => { await fetch('/api/parceiro/logout', { method: 'POST' }); router.replace('/entrar') }}
           className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition-all hover:bg-slate-100 hover:text-slate-900"
         >
           <ArrowLeft size={18} />

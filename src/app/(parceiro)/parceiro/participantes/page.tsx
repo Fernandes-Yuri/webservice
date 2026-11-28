@@ -256,7 +256,7 @@ export default function PartnerParticipantsPage() {
                     </p>
                     <p className="text-slate-600 mt-1">
                       O recurso de chat direto não está disponível para este
-                      programa. Configure-o no Estúdio White-Label.
+                      programa. Configure-o em Personalizar portal.
                     </p>
                     <Link
                       href="/parceiro/estudio"

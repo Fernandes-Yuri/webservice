@@ -179,7 +179,7 @@ export default function PartnerOverviewPage() {
         >
           <Palette size={22} className="text-[var(--partner-primary)] mb-3" />
           <h2 className="font-bold text-slate-900 group-hover:text-[var(--partner-primary)]">
-            Estúdio White-Label
+            Personalizar portal
           </h2>
           <p className="mt-1 text-xs text-slate-500">
             Personalize cor, logo, nome do assistente, boas-vindas e políticas da recepção IA.

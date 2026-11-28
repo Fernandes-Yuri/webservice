@@ -270,6 +270,33 @@ test('Estúdio propaga a marca em tempo real e restaura ao sair sem salvar', () 
   assert.match(source, /savedRef/)
 })
 
+test('documentos preservam a chave do navegador e fazem vínculo automático com fila válida', () => {
+  const keySource = fs.readFileSync(path.join(ROOT, 'src/lib/partner-e2ee.ts'), 'utf8')
+  const pageSource = fs.readFileSync(
+    path.join(ROOT, 'src/app/(parceiro)/parceiro/documentos/page.tsx'),
+    'utf8',
+  )
+  const navSource = fs.readFileSync(path.join(ROOT, 'src/components/PartnerNav.tsx'), 'utf8')
+  const loginSource = fs.readFileSync(path.join(ROOT, 'src/components/PartnerLogin.tsx'), 'utf8')
+
+  assert.match(keySource, /indexedDB\.open\(DEVICE_KEY_DB/)
+  assert.match(keySource, /const privateKey = await crypto\.subtle\.importKey\([\s\S]*?false,/)
+  assert.doesNotMatch(keySource, /sessionStorage\.setItem\(\s*SESSION_KEY_STORAGE/)
+  assert.doesNotMatch(navSource, /removeItem\(['"]braga_partner_e2ee_jwk_v1/)
+  assert.doesNotMatch(loginSource, /removeItem\(['"]braga_partner_e2ee_jwk_v1/)
+
+  assert.match(pageSource, /new Date\(doc\.expiresAt\)\.getTime\(\) > now/)
+  assert.match(pageSource, /setFingerprint\(await registerBrowserDocumentKey\(\)\)/)
+  assert.match(pageSource, /disabled=\{isBusy \|\| keyMismatch\}/)
+})
+
+test('cofre usa o identificador real do programa devolvido pelo gateway', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'src/components/PartnerVaultPanel.tsx'), 'utf8')
+  assert.match(source, /program\?: \{ programId\?: string \| null \}/)
+  assert.match(source, /programRes\?\.program\?\.programId/)
+  assert.doesNotMatch(source, /programRes\?\.program\?\.id/)
+})
+
 // ─────────────── metadados tenant-branded das páginas públicas ───────────────
 
 const PUBLIC_PAGE_FILES = ['src/app/entrar/page.tsx', 'src/app/ativar-2fa/page.tsx']

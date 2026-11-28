@@ -2,11 +2,21 @@
 
 /**
  * WebCrypto E2EE (Zero-Knowledge no servidor) para documentos pré-consulta.
- * A chave privada ECDH P-256 é gerada no navegador e mantida exclusivamente
- * em sessionStorage durante a sessão ativa do operador.
+ * A chave privada ECDH P-256 é gerada no navegador e persistida como CryptoKey
+ * no IndexedDB. Ela não é exportável depois da migração e nunca sai do browser.
  */
 
 const SESSION_KEY_STORAGE = 'braga_partner_e2ee_jwk_v1'
+const DEVICE_KEY_DB = 'braga-partner-secure-keys'
+const DEVICE_KEY_STORE = 'keys'
+const DEVICE_KEY_ID = 'document-device-key-v1'
+
+interface StoredDeviceKey {
+  privateKey: CryptoKey
+  publicKey: CryptoKey
+  publicKeySpkiBase64: string
+  fingerprintShort: string
+}
 
 export interface EphemeralE2eeKeyState {
   publicKeySpkiBase64: string
@@ -32,6 +42,76 @@ function base64ToUint8Array(b64: string): Uint8Array {
   return out
 }
 
+function openDeviceKeyDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DEVICE_KEY_DB, 1)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(DEVICE_KEY_STORE)) db.createObjectStore(DEVICE_KEY_STORE)
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error || new Error('Falha ao abrir armazenamento seguro.'))
+  })
+}
+
+async function readDeviceKey(): Promise<StoredDeviceKey | null> {
+  const db = await openDeviceKeyDb()
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(DEVICE_KEY_STORE, 'readonly').objectStore(DEVICE_KEY_STORE).get(DEVICE_KEY_ID)
+      request.onsuccess = () => resolve((request.result as StoredDeviceKey | undefined) || null)
+      request.onerror = () => reject(request.error || new Error('Falha ao ler chave deste navegador.'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+async function writeDeviceKey(value: StoredDeviceKey): Promise<void> {
+  const db = await openDeviceKeyDb()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DEVICE_KEY_STORE, 'readwrite')
+      tx.objectStore(DEVICE_KEY_STORE).put(value, DEVICE_KEY_ID)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error || new Error('Falha ao proteger chave neste navegador.'))
+      tx.onabort = () => reject(tx.error || new Error('Gravação da chave foi cancelada.'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+async function migrateSessionKey(): Promise<StoredDeviceKey | null> {
+  const stored = sessionStorage.getItem(SESSION_KEY_STORAGE)
+  if (!stored) return null
+  try {
+    const parsed = JSON.parse(stored) as {
+      privateJwk: JsonWebKey
+      publicJwk: JsonWebKey
+      publicKeySpkiBase64: string
+      fingerprintShort: string
+    }
+    const value: StoredDeviceKey = {
+      privateKey: await crypto.subtle.importKey(
+        'jwk', parsed.privateJwk, { name: 'ECDH', namedCurve: 'P-256' }, false,
+        ['deriveKey', 'deriveBits'],
+      ),
+      publicKey: await crypto.subtle.importKey(
+        'jwk', parsed.publicJwk, { name: 'ECDH', namedCurve: 'P-256' }, true, [],
+      ),
+      publicKeySpkiBase64: parsed.publicKeySpkiBase64,
+      fingerprintShort: parsed.fingerprintShort,
+    }
+    await writeDeviceKey(value)
+    sessionStorage.removeItem(SESSION_KEY_STORAGE)
+    return value
+  } catch {
+    sessionStorage.removeItem(SESSION_KEY_STORAGE)
+    return null
+  }
+}
+
 export async function getOrCreateSessionE2eeKey(): Promise<{
   keyPair: CryptoKeyPair
   publicKeySpkiBase64: string
@@ -41,37 +121,12 @@ export async function getOrCreateSessionE2eeKey(): Promise<{
     throw new Error('WebCrypto indisponível neste navegador.')
   }
 
-  const stored = sessionStorage.getItem(SESSION_KEY_STORAGE)
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored) as {
-        privateJwk: JsonWebKey
-        publicJwk: JsonWebKey
-        publicKeySpkiBase64: string
-        fingerprintShort: string
-      }
-      const privateKey = await crypto.subtle.importKey(
-        'jwk',
-        parsed.privateJwk,
-        { name: 'ECDH', namedCurve: 'P-256' },
-        true,
-        ['deriveKey', 'deriveBits'],
-      )
-      const publicKey = await crypto.subtle.importKey(
-        'jwk',
-        parsed.publicJwk,
-        { name: 'ECDH', namedCurve: 'P-256' },
-        true,
-        [],
-      )
-      return {
-        keyPair: { privateKey, publicKey },
-        publicKeySpkiBase64: parsed.publicKeySpkiBase64,
-        fingerprintShort: parsed.fingerprintShort,
-      }
-    } catch {
-      sessionStorage.removeItem(SESSION_KEY_STORAGE)
-    }
+  if (!window.indexedDB) throw new Error('O armazenamento seguro não está disponível neste navegador.')
+  const stored = (await readDeviceKey()) || (await migrateSessionKey())
+  if (stored) return {
+    keyPair: { privateKey: stored.privateKey, publicKey: stored.publicKey },
+    publicKeySpkiBase64: stored.publicKeySpkiBase64,
+    fingerprintShort: stored.fingerprintShort,
   }
 
   const keyPair = await crypto.subtle.generateKey(
@@ -88,14 +143,33 @@ export async function getOrCreateSessionE2eeKey(): Promise<{
     .join('')
 
   const privateJwk = await crypto.subtle.exportKey('jwk', keyPair.privateKey)
-  const publicJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey)
-
-  sessionStorage.setItem(
-    SESSION_KEY_STORAGE,
-    JSON.stringify({ privateJwk, publicJwk, publicKeySpkiBase64, fingerprintShort }),
+  const privateKey = await crypto.subtle.importKey(
+    'jwk', privateJwk, { name: 'ECDH', namedCurve: 'P-256' }, false,
+    ['deriveKey', 'deriveBits'],
   )
+  const storedKey: StoredDeviceKey = {
+    privateKey,
+    publicKey: keyPair.publicKey,
+    publicKeySpkiBase64,
+    fingerprintShort,
+  }
+  await writeDeviceKey(storedKey)
+  return { keyPair: { privateKey, publicKey: keyPair.publicKey }, publicKeySpkiBase64, fingerprintShort }
+}
 
-  return { keyPair, publicKeySpkiBase64, fingerprintShort }
+export async function getExistingDeviceE2eeKey(): Promise<{
+  keyPair: CryptoKeyPair
+  publicKeySpkiBase64: string
+  fingerprintShort: string
+} | null> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle || !window.indexedDB) return null
+  const stored = (await readDeviceKey()) || (await migrateSessionKey())
+  if (!stored) return null
+  return {
+    keyPair: { privateKey: stored.privateKey, publicKey: stored.publicKey },
+    publicKeySpkiBase64: stored.publicKeySpkiBase64,
+    fingerprintShort: stored.fingerprintShort,
+  }
 }
 
 export async function decryptRelayPayload(params: {

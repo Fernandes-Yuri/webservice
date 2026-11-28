@@ -211,7 +211,6 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, initi
             className="block w-full text-center text-xs font-medium text-slate-500 underline-offset-4 hover:text-slate-800 hover:underline"
             onClick={async () => {
               await fetch('/api/parceiro/logout', { method: 'POST' })
-              sessionStorage.removeItem('braga_partner_e2ee_jwk_v1')
               router.replace('/entrar')
             }}
           >

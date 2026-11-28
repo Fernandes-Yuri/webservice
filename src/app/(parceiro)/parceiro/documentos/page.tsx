@@ -12,8 +12,13 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
-import { decryptRelayPayload, getOrCreateSessionE2eeKey } from '@/lib/partner-e2ee'
+import {
+  decryptRelayPayload,
+  getExistingDeviceE2eeKey,
+  getOrCreateSessionE2eeKey,
+} from '@/lib/partner-e2ee'
 import PartnerVaultPanel from '@/components/PartnerVaultPanel'
+import TechnicalInfo from '@/components/TechnicalInfo'
 
 interface DocumentItem {
   docId: string
@@ -42,6 +47,25 @@ type DocAction = 'view' | 'download'
 /** Tempo de vida do object URL antes de revogar (leitura assíncrona do blob). */
 const OBJECT_URL_TTL_MS = 120000
 
+const DOCUMENT_KIND_LABELS: Record<string, string> = {
+  HEALTH_METRICS_PDF: 'Relatório de saúde',
+  PRE_CONSULTATION_PDF: 'Preparação para consulta',
+  EXAMS_ORGANIZER_PDF: 'Organização de exames',
+}
+
+function documentKindLabel(kind: string): string {
+  return DOCUMENT_KIND_LABELS[kind] || 'Documento do paciente'
+}
+
+async function registerBrowserDocumentKey(): Promise<string> {
+  const { publicKeySpkiBase64, fingerprintShort } = await getOrCreateSessionE2eeKey()
+  await partnerApiFetch('/api/parceiro/e2ee-key', {
+    method: 'PUT',
+    body: JSON.stringify({ publicKey: publicKeySpkiBase64 }),
+  })
+  return fingerprintShort
+}
+
 async function readErrorDetail(res: Response, fallback: string): Promise<string> {
   const data: unknown = await res.json().catch(() => null)
   if (data && typeof data === 'object' && 'detail' in data) {
@@ -64,7 +88,27 @@ export default function PartnerDocumentsPage() {
     setLoading(true)
     try {
       const res = await partnerApiFetch<{ documents: DocumentItem[] }>('/api/parceiro/documents')
-      setDocuments(res.documents || [])
+      const nextDocuments = res.documents || []
+      setDocuments(nextDocuments)
+      const now = Date.now()
+      const hasDocumentInQueue = nextDocuments.some(
+        (doc) =>
+          (doc.status || 'READY_FOR_PICKUP') === 'READY_FOR_PICKUP' &&
+          new Date(doc.expiresAt).getTime() > now,
+      )
+      if (hasDocumentInQueue) {
+        try {
+          setFingerprint(await registerBrowserDocumentKey())
+        } catch (keyError) {
+          setFeedback({
+            type: 'err',
+            text:
+              keyError instanceof Error
+                ? keyError.message
+                : 'Não foi possível preparar este navegador para receber documentos.',
+          })
+        }
+      }
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -78,6 +122,9 @@ export default function PartnerDocumentsPage() {
   useEffect(() => {
     void Promise.resolve().then(() => {
       void loadDocuments()
+      void getExistingDeviceE2eeKey()
+        .then((key) => setFingerprint(key?.fingerprintShort || null))
+        .catch(() => undefined)
     })
   }, [loadDocuments])
 
@@ -85,20 +132,15 @@ export default function PartnerDocumentsPage() {
     setRegisteringKey(true)
     setFeedback(null)
     try {
-      const { publicKeySpkiBase64, fingerprintShort } = await getOrCreateSessionE2eeKey()
-      await partnerApiFetch('/api/parceiro/e2ee-key', {
-        method: 'PUT',
-        body: JSON.stringify({ publicKey: publicKeySpkiBase64 }),
-      })
-      setFingerprint(fingerprintShort)
+      setFingerprint(await registerBrowserDocumentKey())
       setFeedback({
         type: 'ok',
-        text: `Chave efêmera de sessão publicada (${fingerprintShort}). Chave privada permanece apenas no navegador.`,
+        text: 'Este navegador está pronto para receber e abrir novos documentos com segurança.',
       })
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Erro ao registrar chave E2EE.',
+        text: err instanceof Error ? err.message : 'Não foi possível preparar este navegador.',
       })
     } finally {
       setRegisteringKey(false)
@@ -110,12 +152,15 @@ export default function PartnerDocumentsPage() {
    * same-origin. A URL pré-assinada do R2 nunca chega ao navegador.
    */
   const decryptDocument = useCallback(async (doc: DocumentItem): Promise<ArrayBuffer> => {
-    const { keyPair } = await getOrCreateSessionE2eeKey()
+    const { keyPair, fingerprintShort } = await getOrCreateSessionE2eeKey()
+    if (doc.ownerKeyFingerprint && !doc.ownerKeyFingerprint.startsWith(fingerprintShort)) {
+      throw new Error('Este documento foi enviado para uma chave antiga que já não está neste navegador. Solicite uma nova cópia para conseguir abri-lo.')
+    }
     const bundle = await partnerApiFetch<DownloadBundle>(
       `/api/parceiro/documents/${doc.docId}/download-url`,
     )
     if (!bundle?.senderPublicKey || !bundle?.wrappedDekJson) {
-      throw new Error('Metadados E2EE incompletos para descriptografia local.')
+      throw new Error('Este documento está incompleto e não pode ser aberto. Solicite uma nova cópia.')
     }
 
     const cipherResp = await fetch(`/api/parceiro/documents/${doc.docId}/ciphertext`, {
@@ -126,7 +171,7 @@ export default function PartnerDocumentsPage() {
       throw new Error(
         await readErrorDetail(
           cipherResp,
-          'Falha ao obter o arquivo criptografado do Blind Relay.',
+          'Não foi possível obter o documento. Tente novamente em alguns instantes.',
         ),
       )
     }
@@ -183,7 +228,7 @@ export default function PartnerDocumentsPage() {
           previewTab.location.href = objectUrl
           setFeedback({
             type: 'ok',
-            text: 'Documento descriptografado e aberto apenas nesta sessão. Nenhum ACK foi enviado.',
+            text: 'Documento aberto com segurança. Nenhuma cópia foi removida.',
           })
           return
         }
@@ -206,7 +251,7 @@ export default function PartnerDocumentsPage() {
           })
           setFeedback({
             type: 'ok',
-            text: 'Documento descriptografado localmente e baixado. Relay purgado do Blind Relay.',
+            text: 'Download concluído com segurança.',
           })
         } catch (ackErr) {
           setDocErrors((prev) => ({
@@ -214,11 +259,11 @@ export default function PartnerDocumentsPage() {
             [doc.docId]:
               ackErr instanceof Error
                 ? ackErr.message
-                : 'Arquivo baixado, mas o ACK do relay falhou.',
+                : 'O arquivo foi baixado, mas não foi possível confirmar o recebimento.',
           }))
           setFeedback({
             type: 'ok',
-            text: 'Download concluído. O ACK do relay falhou; tente novamente em instantes.',
+            text: 'Download concluído. A confirmação ficou pendente; tente atualizar em instantes.',
           })
         }
         await loadDocuments()
@@ -226,7 +271,7 @@ export default function PartnerDocumentsPage() {
         setDocErrors((prev) => ({
           ...prev,
           [doc.docId]:
-            err instanceof Error ? err.message : 'Erro ao descriptografar documento.',
+            err instanceof Error ? err.message : 'Não foi possível abrir o documento.',
         }))
       } finally {
         setBusy(null)
@@ -239,11 +284,14 @@ export default function PartnerDocumentsPage() {
     <div className="max-w-5xl space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Documentos E2EE (Zero-Knowledge)</h1>
-          <p className="text-sm text-slate-500">
-            Descriptografia 100% no navegador via WebCrypto (ECDH P-256 + AES-GCM). O ciphertext é
-            entregue pelo BFF same-origin; a URL pré-assinada nunca chega ao navegador.
-          </p>
+          <div className="flex items-center gap-1">
+            <h1 className="text-2xl font-bold text-slate-900">Documentos seguros</h1>
+            <TechnicalInfo>
+              Os documentos usam criptografia de ponta a ponta (E2EE), com ECDH P-256 e
+              AES-GCM. A abertura acontece no navegador e a chave privada não é enviada ao servidor.
+            </TechnicalInfo>
+          </div>
+          <p className="text-sm text-slate-500">Somente este navegador pode abrir os documentos enviados para ele.</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -254,7 +302,7 @@ export default function PartnerDocumentsPage() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--partner-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--partner-primary-fg)] hover:bg-[var(--partner-primary-hover)] disabled:opacity-50"
           >
             <KeyRound size={14} />
-            {registeringKey ? 'Publicando...' : 'Ativar Chave E2EE da Sessão'}
+            {registeringKey ? 'Preparando...' : 'Proteger este navegador'}
           </button>
           <button
             type="button"
@@ -269,7 +317,11 @@ export default function PartnerDocumentsPage() {
 
       {fingerprint && (
         <div className="rounded-xl border border-[var(--partner-primary-border)] bg-[var(--partner-primary-soft)] px-4 py-2.5 text-xs text-[var(--partner-primary)]">
-          Chave efêmera ativa nesta sessão: <code className="font-mono font-bold">{fingerprint}</code>
+          Este navegador está protegido e pronto para novos documentos.
+          <TechnicalInfo title="Identificação de segurança">
+            Código desta chave: <code className="font-mono font-bold">{fingerprint}</code>. Ele
+            permite confirmar se um documento foi enviado para este navegador.
+          </TechnicalInfo>
         </div>
       )}
 
@@ -289,20 +341,21 @@ export default function PartnerDocumentsPage() {
       <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-100 px-5 py-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
           <FileLock2 size={15} />
-          Fila Blind Relay ({documents.length})
+          Documentos recebidos ({documents.length})
         </div>
 
         {loading ? (
-          <div className="p-6 text-sm text-slate-500">Carregando documentos E2EE...</div>
+          <div className="p-6 text-sm text-slate-500">Carregando documentos...</div>
         ) : documents.length === 0 ? (
           <div className="p-6 text-sm text-slate-500">
-            Nenhum documento E2EE pendente de leitura no momento.
+            Nenhum documento pendente de leitura no momento.
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
             {documents.map((doc) => {
               const effectiveStatus = doc.status || 'READY_FOR_PICKUP'
               const isReady = effectiveStatus === 'READY_FOR_PICKUP'
+              const keyMismatch = !!fingerprint && !!doc.ownerKeyFingerprint && !doc.ownerKeyFingerprint.startsWith(fingerprint)
               const activeAction = busy?.docId === doc.docId ? busy.action : null
               const isBusy = activeAction !== null
               const docError = docErrors[doc.docId]
@@ -313,9 +366,11 @@ export default function PartnerDocumentsPage() {
                 >
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900">{doc.docKind}</span>
+                      <span className="font-bold text-sm text-slate-900">
+                        {documentKindLabel(doc.docKind)}
+                      </span>
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {isReady ? 'Pronto para leitura' : effectiveStatus}
+                        {keyMismatch ? 'Precisa de nova cópia' : isReady ? 'Pronto para leitura' : effectiveStatus}
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
@@ -328,7 +383,7 @@ export default function PartnerDocumentsPage() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || keyMismatch}
                           aria-busy={activeAction === 'view'}
                           onClick={() => void runDocAction(doc, 'view')}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--partner-primary-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--partner-primary)] hover:bg-[var(--partner-primary-soft)] disabled:opacity-50"
@@ -338,7 +393,7 @@ export default function PartnerDocumentsPage() {
                         </button>
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || keyMismatch}
                           aria-busy={activeAction === 'download'}
                           onClick={() => void runDocAction(doc, 'download')}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--partner-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--partner-primary-fg)] hover:bg-[var(--partner-primary-hover)] disabled:opacity-50"
@@ -347,6 +402,11 @@ export default function PartnerDocumentsPage() {
                           {activeAction === 'download' ? 'Baixando...' : 'Baixar'}
                         </button>
                       </div>
+                      {keyMismatch && (
+                        <p role="alert" className="max-w-sm text-xs font-medium text-amber-700">
+                          Este arquivo foi enviado para uma proteção antiga. Solicite uma nova cópia para visualizar ou baixar.
+                        </p>
+                      )}
                       {docError && (
                         <p role="alert" className="text-xs font-medium text-red-700">
                           {docError}

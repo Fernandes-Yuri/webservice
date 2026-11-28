@@ -25,6 +25,7 @@ import {
   Unlink,
 } from 'lucide-react'
 import { partnerApiFetch } from '@/lib/partner-client'
+import TechnicalInfo from '@/components/TechnicalInfo'
 
 interface StorageStatus {
   provider: 'GOOGLE_DRIVE'
@@ -170,10 +171,13 @@ export default function PartnerStoragePanel() {
             <h2 id="partner-storage-title" className="text-lg font-bold text-slate-900">
               Armazenamento no Google Drive
             </h2>
-            <p className="text-sm text-slate-500">
-              A clínica guarda os documentos cifrados na própria conta Google. O portal nunca
-              recebe a chave de descriptografia.
-            </p>
+            <div className="text-sm text-slate-500">
+              <p>A clínica guarda os documentos protegidos na própria conta Google.</p>
+              <TechnicalInfo>
+                Os arquivos são criptografados antes do envio. O portal não recebe a chave
+                necessária para abrir o conteúdo.
+              </TechnicalInfo>
+            </div>
           </div>
         </div>
         <button
@@ -219,26 +223,10 @@ export default function PartnerStoragePanel() {
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
           <p className="flex items-center gap-2 font-semibold">
             <AlertCircle size={16} />
-            Google Drive não configurado neste ambiente
+            Google Drive indisponível no momento
           </p>
           <p className="mt-2">
-            A integração é habilitada por variáveis de ambiente do servidor:
-          </p>
-          <ul className="mt-2 list-disc space-y-1 pl-5 font-mono text-xs">
-            <li>
-              <code>GOOGLE_OAUTH_CLIENT_ID</code>
-            </li>
-            <li>
-              <code>GOOGLE_OAUTH_CLIENT_SECRET</code>
-            </li>
-            <li>
-              <code>GOOGLE_OAUTH_REDIRECT_URI</code> (opcional)
-            </li>
-          </ul>
-          <p className="mt-2 text-xs">
-            No Google Cloud Console, crie um cliente OAuth do tipo <em>Aplicativo da Web</em> e
-            cadastre a URI de redirecionamento autorizada:{' '}
-            <code>https://SEU-DOMINIO/api/parceiro/storage/callback</code>.
+            Entre em contato com o suporte para liberar a conexão da conta Google da clínica.
           </p>
         </div>
       ) : connected && storage ? (
@@ -248,7 +236,10 @@ export default function PartnerStoragePanel() {
               <CheckCircle2 size={14} />
               Conectado
             </span>
-            <span className="text-xs text-slate-500">Provider: {storage.provider}</span>
+            <TechnicalInfo title="Detalhes da conexão">
+              Serviço utilizado: {storage.provider}. Identificação da pasta:{' '}
+              <code className="break-all">{storage.rootFolderId || 'indisponível'}</code>.
+            </TechnicalInfo>
           </div>
 
           <dl className="grid gap-3 sm:grid-cols-2">
@@ -257,7 +248,7 @@ export default function PartnerStoragePanel() {
                 Conta Google
               </dt>
               <dd className="text-sm text-slate-800">
-                {storage.accountEmail || 'Conta autorizada (e-mail não exposto pelo escopo drive.file)'}
+                {storage.accountEmail || 'Conta Google autorizada'}
               </dd>
             </div>
             <div>
@@ -274,14 +265,6 @@ export default function PartnerStoragePanel() {
                 Conectado em
               </dt>
               <dd className="text-sm text-slate-800">{connectedAt || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                ID da pasta raiz
-              </dt>
-              <dd className="break-all font-mono text-xs text-slate-600">
-                {storage.rootFolderId || '—'}
-              </dd>
             </div>
           </dl>
 
@@ -320,11 +303,16 @@ export default function PartnerStoragePanel() {
               Google Drive <strong>não conectado</strong>.
             </span>
           </div>
-          <p className="text-sm text-slate-500">
-            Ao conectar, o portal pede somente permissão para criar e ler os arquivos que ele
-            mesmo criar no seu Drive (escopo <code>drive.file</code>). O conteúdo é cifrado no
-            navegador antes de sair do computador.
-          </p>
+          <div className="text-sm text-slate-500">
+            <p>
+              Ao conectar, o portal poderá acessar somente os arquivos que ele mesmo criar na
+              conta Google da clínica. Seus demais arquivos continuam privados.
+            </p>
+            <TechnicalInfo>
+              A autorização usa o escopo restrito <code>drive.file</code>. O conteúdo é
+              criptografado neste navegador antes do envio.
+            </TechnicalInfo>
+          </div>
           <div className="flex flex-wrap gap-2">
             <a href="/api/parceiro/storage/connect" className={PRIMARY_BUTTON}>
               <Link2 size={15} />
@@ -343,10 +331,13 @@ export default function PartnerStoragePanel() {
         </div>
       )}
 
-      <p className="text-xs text-slate-500">
-        O portal nunca envia a chave do cofre ao servidor. Desconectar apenas revoga o acesso do
-        portal; os arquivos permanecem na conta Google da clínica.
-      </p>
+      <div className="text-xs text-slate-500">
+        <p>Desconectar remove o acesso do portal, mas mantém os arquivos na conta Google da clínica.</p>
+        <TechnicalInfo>
+          A chave do cofre nunca é enviada ao servidor. A desconexão revoga apenas a autorização
+          concedida ao portal.
+        </TechnicalInfo>
+      </div>
     </section>
   )
 }
