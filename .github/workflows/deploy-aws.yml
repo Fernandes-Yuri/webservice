@@ -74,6 +74,9 @@ jobs:
           script = "\n".join([
               "set -euo pipefail",
               "ENV_FILE=/run/braga-saude/webservice.env",
+              "export WEBSERVICE_RUNTIME_BUNDLE='{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-2:314900493080:secret:braga-saude/production/webservice-runtime-y7HLsq}}'",
+              "export ENV_FILE",
+              "asm-exec -- sh -c 'umask 077; install -d -m 0700 /run/braga-saude; printf \"%s\\n\" \"$WEBSERVICE_RUNTIME_BUNDLE\" > \"$ENV_FILE\"'",
               "test -s \"$ENV_FILE\" || { echo ambiente_runtime_ausente; exit 20; }",
               "if ! command -v docker >/dev/null 2>&1; then dnf install -y docker; fi",
               "systemctl enable --now docker",
