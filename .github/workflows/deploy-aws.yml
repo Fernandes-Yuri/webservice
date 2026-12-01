@@ -88,7 +88,7 @@ jobs:
               "if [ \"$ok\" != 1 ]; then docker logs --tail 80 braga-webservice-candidate; docker rm -f braga-webservice-candidate; exit 21; fi",
               "docker rm -f braga-webservice-candidate",
               "docker rm -f braga-webservice >/dev/null 2>&1 || true",
-              f"docker run -d --name braga-webservice --restart unless-stopped --memory 768m --memory-swap 1g --env-file \"$ENV_FILE\" -p 127.0.0.1:3000:3000 --log-opt max-size=10m --log-opt max-file=3 {image}",
+              f"docker run -d --name braga-webservice --restart unless-stopped --memory 768m --memory-swap 1g --env-file \"$ENV_FILE\" -p 0.0.0.0:3000:3000 --log-opt max-size=10m --log-opt max-file=3 {image}",
               "ok=0; for _ in $(seq 1 30); do if curl -fsS --max-time 3 http://127.0.0.1:3000/sign-in >/dev/null; then ok=1; break; fi; sleep 2; done",
               "test \"$ok\" = 1 || { docker logs --tail 80 braga-webservice; exit 22; }",
               "docker image prune -f >/dev/null",
