@@ -1,0 +1,115 @@
+name: Deploy portal to AWS
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: webservice-production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: us-east-2
+  ECR_REPOSITORY: braga-saude-webservice
+  WEBSERVICE_INSTANCE_ID: i-0f59a452c1f8d4331
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+      - run: npm run build
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials through GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::314900493080:role/braga-saude-webservice-github-deploy
+          role-session-name: webservice-deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configure Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and publish immutable ARM64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate candidate and deploy through SSM
+        env:
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          python3 - <<'PY' > /tmp/webservice-deploy.json
+          import json, os
+
+          image = os.environ["IMAGE_URI"]
+          region = os.environ["AWS_REGION"]
+          script = "\n".join([
+              "set -euo pipefail",
+              "ENV_FILE=/run/braga-saude/webservice.env",
+              "export WEBSERVICE_RUNTIME_BUNDLE='{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-2:314900493080:secret:braga-saude/production/webservice-runtime-y7HLsq}}'",
+              "export ENV_FILE",
+              "asm-exec -- sh -c 'umask 077; install -d -m 0700 /run/braga-saude; printf \"%s\\n\" \"$WEBSERVICE_RUNTIME_BUNDLE\" > \"$ENV_FILE\"'",
+              "test -s \"$ENV_FILE\" || { echo ambiente_runtime_ausente; exit 20; }",
+              "if ! command -v docker >/dev/null 2>&1; then dnf install -y docker; fi",
+              "systemctl enable --now docker",
+              f"aws ecr get-login-password --region {region} | docker login --username AWS --password-stdin {image.split('/')[0]}",
+              f"docker pull {image}",
+              "docker rm -f braga-webservice-candidate >/dev/null 2>&1 || true",
+              f"docker run -d --rm --name braga-webservice-candidate --env-file \"$ENV_FILE\" -p 127.0.0.1:3001:3000 {image}",
+              "ok=0; for _ in $(seq 1 30); do if curl -fsS --max-time 3 http://127.0.0.1:3001/sign-in >/dev/null; then ok=1; break; fi; sleep 2; done",
+              "if [ \"$ok\" != 1 ]; then docker logs --tail 80 braga-webservice-candidate; docker rm -f braga-webservice-candidate; exit 21; fi",
+              "docker rm -f braga-webservice-candidate",
+              "docker rm -f braga-webservice >/dev/null 2>&1 || true",
+              f"docker run -d --name braga-webservice --restart unless-stopped --memory 768m --memory-swap 1g --env-file \"$ENV_FILE\" -p 127.0.0.1:3000:3000 --log-opt max-size=10m --log-opt max-file=3 {image}",
+              "ok=0; for _ in $(seq 1 30); do if curl -fsS --max-time 3 http://127.0.0.1:3000/sign-in >/dev/null; then ok=1; break; fi; sleep 2; done",
+              "test \"$ok\" = 1 || { docker logs --tail 80 braga-webservice; exit 22; }",
+              "docker image prune -f >/dev/null",
+              "echo WEBSERVICE_DEPLOY_OK",
+          ])
+          print(json.dumps({"commands": [script]}))
+          PY
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$WEBSERVICE_INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters file:///tmp/webservice-deploy.json \
+            --timeout-seconds 600 \
+            --query Command.CommandId \
+            --output text)
+          rm -f /tmp/webservice-deploy.json
+
+          aws ssm wait command-executed --command-id "$command_id" --instance-id "$WEBSERVICE_INSTANCE_ID" || true
+          status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$WEBSERVICE_INSTANCE_ID" --query Status --output text)
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$WEBSERVICE_INSTANCE_ID" --query StandardOutputContent --output text
+          if [ "$status" != Success ]; then
+            aws ssm get-command-invocation --command-id "$command_id" --instance-id "$WEBSERVICE_INSTANCE_ID" --query StandardErrorContent --output text
+            exit 1
+          fi
