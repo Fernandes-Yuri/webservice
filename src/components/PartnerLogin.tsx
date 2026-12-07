@@ -31,8 +31,7 @@ export default function PartnerLogin({ programName, primaryColor, logoSrc, initi
       if (step === 'password') {
         const data = await send('login-step1', { email: form.get('email'), password: form.get('password') })
         event.currentTarget?.reset()
-        if (data.status === 'AUTHENTICATED') window.location.replace('/parceiro')
-        else if (data.status === 'MFA_SETUP_REQUIRED') router.replace('/ativar-2fa')
+        if (data.status === 'MFA_SETUP_REQUIRED') router.replace('/ativar-2fa')
         else setStep('challenge')
       } else {
         await send(step === 'activate' ? 'confirm' : 'login-step2', { code: form.get('code'), saved })
