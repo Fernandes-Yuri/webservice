@@ -20,16 +20,13 @@ import { getClientIp, isBlocked, checkRateLimit } from './lib/rate-limiter'
 export async function middleware(req: NextRequest) {
   const ip = getClientIp(req)
   const path = req.nextUrl.pathname
-  const host = (req.headers.get('host') || '').toLowerCase().replace(/:\d+$/, '')
-  const slug = partnerSlug(host)
-  const isTempReviewTenant = slug === 'horizonte-cuida'
 
-  if (!isTempReviewTenant && isBlocked(ip)) {
+  if (isBlocked(ip)) {
     return new NextResponse('Forbidden', { status: 403 })
   }
 
   // API: 60 req/min por IP (feedback POST já tem limite próprio de 20/min dentro da rota)
-  if (!isTempReviewTenant && path.startsWith('/api/')) {
+  if (path.startsWith('/api/')) {
     const r = checkRateLimit(`api:${ip}`, 60, 60000)
     if (!r.allowed) {
       return NextResponse.json(
@@ -40,7 +37,7 @@ export async function middleware(req: NextRequest) {
   }
 
   // Telas de auth: 30 req/min por IP (segura reload-loop tipo o do dia 13/09)
-  if (!isTempReviewTenant && (path === '/sign-in' || path === '/recover-password' || path === '/')) {
+  if (path === '/sign-in' || path === '/recover-password' || path === '/') {
     const r = checkRateLimit(`auth-page:${ip}`, 30, 60000)
     if (!r.allowed) {
       return new NextResponse('Too Many Requests', {
@@ -52,6 +49,8 @@ export async function middleware(req: NextRequest) {
 
   const headers = new Headers(req.headers)
   headers.delete('x-partner-slug')
+  const host = (req.headers.get('host') || '').toLowerCase().replace(/:\d+$/, '')
+  const slug = partnerSlug(host)
   const within = (prefix: string) => path === prefix || path.startsWith(prefix + '/')
   const asset = path.startsWith('/_next/') || path === '/favicon.ico'
   if (host === 'admin.bragasaude.online' && !asset && !['/sign-in', '/dashboard', '/admin', '/api/admin', '/api/auth', '/api/feedback'].some(within)) {
